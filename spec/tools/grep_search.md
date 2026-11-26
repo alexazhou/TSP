@@ -32,7 +32,7 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pattern` | `string` | **Yes** | The search pattern. Interpreted as a Go regular expression unless `fixed_strings` is `true`. |
-| `path` | `string` | No | Subdirectory to search within. Default: workspace root (`.`). Subject to workspace sandbox. |
+| `path` | `string` | No | Subdirectory to search within. Default: workspace root (`.`). Subject to workspace sandbox. Returned match paths are relative to this directory. |
 | `include_pattern` | `string` | No | Glob pattern to restrict which files are searched (e.g., `"*.go"`, `"*.{ts,tsx}"`). |
 | `exclude_pattern` | `string` | No | Glob pattern to exclude files (e.g., `"*_test.go"`). *(Currently applied at filename level.)* |
 | `fixed_strings` | `boolean` | No | Treat `pattern` as a literal string (no regex). Default: `false`. |
@@ -54,7 +54,7 @@ For finding files by name rather than content, use [`glob`](./glob.md).
     "result": {
         "matches": [
             {
-                "file_path": "/workspace/src/api/dispatcher.go",
+                "file_path": "src/api/dispatcher.go",
                 "line_number": 22,
                 "content": "func NewDispatcher() *Dispatcher {",
                 "context": [
@@ -79,7 +79,7 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 
 | Field | Type | Description |
 |---|---|---|
-| `file_path` | `string` | Absolute path to the file containing the match. |
+| `file_path` | `string` | Path to the file containing the match, **relative to the `path` argument** (`path` defaults to the workspace root, so paths are relative to it). Never absolute. |
 | `line_number` | `integer` | 1-based line number of the match. |
 | `content` | `string` | The matching line's text (trimmed). |
 | `context` | `string[]` | Surrounding lines (only present when `context > 0`). |

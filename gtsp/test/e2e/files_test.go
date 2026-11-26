@@ -181,6 +181,14 @@ func TestFiles_RoundtripAndExploration(t *testing.T) {
 		m := matches[0].(map[string]any)
 		if fp, _ := m["file_path"].(string); !strings.HasSuffix(filepath.ToSlash(fp), "grep_target.txt") {
 			t.Errorf("unexpected matched file: %q", fp)
+		} else {
+			// 与 glob 同口径：file_path 相对 `path`（这里是 "."，即工作目录）
+			if filepath.IsAbs(fp) {
+				t.Errorf("expected file_path relative to %q, got absolute %q", ".", fp)
+			}
+			if _, statErr := os.Stat(filepath.Join(s.workdir, fp)); statErr != nil {
+				t.Errorf("relative file_path %q does not resolve under %q: %v", fp, s.workdir, statErr)
+			}
 		}
 		if ln := int(m["line_number"].(float64)); ln != 2 {
 			t.Errorf("expected line_number=2, got %d", ln)

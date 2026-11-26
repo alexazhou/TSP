@@ -1,12 +1,12 @@
 package unit_test
 
 import (
-	"gTSP/src/api"
-	"gTSP/src/tools"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
+	"gTSP/src/tools"
 	"image"
 	"image/color"
 	"image/png"
@@ -101,7 +101,6 @@ func TestListDirHandler(t *testing.T) {
 			}
 		}
 	})
-
 
 	t.Run("limit truncation", func(t *testing.T) {
 		// Create 10 extra files to exceed default limit of 50 - use a fresh dir with 60 files
@@ -478,7 +477,7 @@ func TestEditHandler(t *testing.T) {
 func TestSearchHandlers(t *testing.T) {
 	tmpDir, _ := os.MkdirTemp("", "search-test-*")
 	defer os.RemoveAll(tmpDir)
-	
+
 	os.WriteFile(filepath.Join(tmpDir, "main.go"), []byte("package main\nfunc main() { fmt.Println(\"hello\") }"), 0644)
 	os.WriteFile(filepath.Join(tmpDir, "util.go"), []byte("package main\nfunc Util() {}"), 0644)
 
@@ -806,6 +805,79 @@ func TestReadImageHandler(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "security error") {
 			t.Errorf("expected security error, got: %v", err)
+		}
+	})
+}
+
+// TestGrepSearch_RelativeToPathArgument 钉死 grep_search 的 `matches[].file_path`
+// 与 glob / list_dir 同口径：相对 `path` 参数，`path` 省略时相对工作目录。
+func TestGrepSearch_RelativeToPathArgument(t *testing.T) {
+	tmpDir := t.TempDir()
+	sub := filepath.Join(tmpDir, "sub")
+
+	if err := os.MkdirAll(sub, 0755); err != nil {
+		t.Fatalf("failed to create dir: %v", err)
+	}
+	for _, f := range []string{
+		filepath.Join(tmpDir, "root.go"),
+		filepath.Join(sub, "a.go"),
+	} {
+		if err := os.WriteFile(f, []byte("package x\nconst NEEDLE_REL_1 = 1\n"), 0644); err != nil {
+			t.Fatalf("failed to create file: %v", err)
+		}
+	}
+
+	session := setupTestSession(tmpDir)
+
+	call := func(t *testing.T, params tools.GrepSearchParams) []tools.MatchInfo {
+		t.Helper()
+		raw, _ := json.Marshal(params)
+		res, err := tools.GrepSearchHandler(session, raw)
+		if err != nil {
+			t.Fatalf("GrepSearchHandler error: %v", err)
+		}
+		return res.(tools.GrepSearchResult).Matches
+	}
+
+	t.Run("path 是子目录时相对子目录", func(t *testing.T) {
+		matches := call(t, tools.GrepSearchParams{Pattern: "NEEDLE_REL_1", Path: sub, FixedStrings: true})
+		if len(matches) != 1 {
+			t.Fatalf("expected 1 match, got %v", matches)
+		}
+		if matches[0].FilePath != "a.go" {
+			t.Errorf("expected file_path %q (relative to %q), got %q", "a.go", sub, matches[0].FilePath)
+		}
+	})
+
+	t.Run("path 是根目录时带子目录前缀", func(t *testing.T) {
+		matches := call(t, tools.GrepSearchParams{Pattern: "NEEDLE_REL_1", Path: tmpDir, FixedStrings: true})
+		if len(matches) != 2 {
+			t.Fatalf("expected 2 matches, got %v", matches)
+		}
+		got := map[string]bool{}
+		for _, m := range matches {
+			if filepath.IsAbs(m.FilePath) {
+				t.Errorf("expected relative file_path, got absolute %q", m.FilePath)
+			}
+			got[m.FilePath] = true
+		}
+		for _, want := range []string{"root.go", filepath.Join("sub", "a.go")} {
+			if !got[want] {
+				t.Errorf("expected file_path %q in %v", want, got)
+			}
+		}
+	})
+
+	t.Run("path 省略时相对工作目录", func(t *testing.T) {
+		t.Chdir(tmpDir)
+		matches := call(t, tools.GrepSearchParams{Pattern: "NEEDLE_REL_1", FixedStrings: true})
+		if len(matches) != 2 {
+			t.Fatalf("expected 2 matches, got %v", matches)
+		}
+		for _, m := range matches {
+			if filepath.IsAbs(m.FilePath) {
+				t.Errorf("expected relative file_path, got absolute %q", m.FilePath)
+			}
 		}
 	})
 }

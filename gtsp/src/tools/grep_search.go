@@ -1,10 +1,10 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +26,8 @@ type GrepSearchParams struct {
 
 // MatchInfo defines a single search result
 type MatchInfo struct {
+	// FilePath 与 `glob` / `list_dir` 同口径：**相对 `path` 参数**（`path` 省略时
+	// 相对工作目录）。绝对路径会把宿主机目录结构漏给模型，且换挂载点后即失效。
 	FilePath   string   `json:"file_path"`
 	LineNumber int      `json:"line_number"`
 	Content    string   `json:"content"`
@@ -40,7 +42,7 @@ type GrepSearchResult struct {
 
 var GrepSearchSchema = api.ToolDefinition{
 	Name:        "grep_search",
-	Description: "- High-performance code searching tool\n- Supports both literal strings and regular expressions\n- Provides context lines around matches to help understand code logic\n- Includes built-in safety limits for total matches and matches per file\n- Use this tool when you need to find specific strings, patterns, or definitions across multiple files without reading them one by one\n- NOTE: Common build, dependency, and version control directories (e.g., .git, node_modules, dist, build, .venv) and binary/media file types are automatically excluded to improve performance and reduce noise.",
+	Description: "- High-performance code searching tool\n- Supports both literal strings and regular expressions\n- Provides context lines around matches to help understand code logic\n- Includes built-in safety limits for total matches and matches per file\n- Returns match file paths relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Use this tool when you need to find specific strings, patterns, or definitions across multiple files without reading them one by one\n- NOTE: Common build, dependency, and version control directories (e.g., .git, node_modules, dist, build, .venv) and binary/media file types are automatically excluded to improve performance and reduce noise.",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -51,7 +53,7 @@ var GrepSearchSchema = api.ToolDefinition{
 			},
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "Optional: Subdirectory to search within. Defaults to the current directory.",
+				"description": "Optional: Subdirectory to search within. Defaults to the current directory. Returned match paths are relative to this directory.",
 			},
 			"include_pattern": map[string]interface{}{
 				"type":        "string",
@@ -104,7 +106,6 @@ var defaultSkipExts = map[string]bool{
 	".pdf": true, ".doc": true, ".docx": true, ".xls": true, ".xlsx": true,
 	".mp3": true, ".mp4": true, ".mov": true, ".avi": true,
 }
-
 
 func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p GrepSearchParams
@@ -189,7 +190,15 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 
 		matches, fileErr := searchInFile(path, p, re, perFileMax)
 		if fileErr == nil {
+			// 对外给相对 `path` 的路径（与 glob / list_dir 同口径）：遍历用的是
+			// 绝对路径（`filepath.Walk` 的 `path`），这里只换展示形式。
+			// `Rel` 失败（跨盘符等）时退回绝对路径，不丢结果。
+			displayPath := path
+			if rel, relErr := filepath.Rel(searchDir, path); relErr == nil {
+				displayPath = rel
+			}
 			for _, m := range matches {
+				m.FilePath = displayPath
 				result.Matches = append(result.Matches, m)
 				count++
 				if count >= totalMax {

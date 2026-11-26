@@ -513,11 +513,18 @@ func TestSearchHandlers(t *testing.T) {
 			if !strings.HasSuffix(m, ".go") {
 				t.Errorf("expected .go file, got %s", m)
 			}
+			// 结果是相对 `path` 的路径：不能是绝对路径，且拼回 `path` 后必须存在
+			if filepath.IsAbs(m) {
+				t.Errorf("expected path relative to %q, got absolute %q", tmpDir, m)
+			}
+			if _, statErr := os.Stat(filepath.Join(tmpDir, m)); statErr != nil {
+				t.Errorf("relative match %q does not resolve under %q: %v", m, tmpDir, statErr)
+			}
 		}
 		// Verify sorted by mod time (file1 was created before file2)
 		if len(result.Matches) == 2 {
-			fi1, _ := os.Stat(result.Matches[0])
-			fi2, _ := os.Stat(result.Matches[1])
+			fi1, _ := os.Stat(filepath.Join(tmpDir, result.Matches[0]))
+			fi2, _ := os.Stat(filepath.Join(tmpDir, result.Matches[1]))
 			if !fi1.ModTime().After(fi2.ModTime()) && !fi1.ModTime().Equal(fi2.ModTime()) {
 				t.Errorf("expected matches sorted by mod time (newest first), but %s is older than %s",
 					result.Matches[0], result.Matches[1])

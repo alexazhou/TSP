@@ -25,7 +25,7 @@ Use `glob` when you know the naming convention of the files you're looking for (
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pattern` | `string` | **Yes** | A glob pattern relative to `path`. Supports `*`, `**`, `?`, and `{a,b}` syntax. |
-| `path` | `string` | No | Base directory to search within. Default: workspace root. Subject to workspace sandbox. |
+| `path` | `string` | No | Base directory to search within. Default: workspace root. Subject to workspace sandbox. Returned matches are relative to this directory. |
 | `case_sensitive` | `boolean` | No | Whether pattern matching is case-sensitive. Default: `false`. |
 
 ### Glob Pattern Syntax
@@ -47,14 +47,14 @@ Use `glob` when you know the naming convention of the files you're looking for (
     "id": "1",
     "type": "result",
     "result": [
-        "/workspace/src/main.go",
-        "/workspace/src/api/dispatcher.go",
-        "/workspace/src/tools/read_file.go"
+        "src/main.go",
+        "src/api/dispatcher.go",
+        "src/tools/read_file.go"
     ]
 }
 ```
 
-The result is a JSON array of **absolute** file paths matching the pattern, or an empty array `[]` if no files match.
+The result is a JSON array of file paths **relative to the `path` argument** (`path` defaults to the workspace root, so paths are relative to it), or an empty array `[]` if no files match. Paths are never absolute; a pattern that walks outside `path` yields a relative path containing `..` (e.g. `../main.go`). This matches the `path` convention of [`list_dir`](./list_dir.md) and keeps results independent of where the workspace is mounted.
 
 ## Error Cases
 

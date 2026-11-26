@@ -19,12 +19,15 @@ type GlobParams struct {
 
 // GlobResult wraps the list of matching file paths
 type GlobResult struct {
+	// Matches 一律是**相对 `path` 参数**的路径（`path` 省略时相对工作目录），
+	// 与 `list_dir` 的 `items[].path` 同一口径。用绝对路径会把宿主机目录结构
+	// 漏给模型，且换挂载点/换机器后同一份结果直接失效。
 	Matches []string `json:"matches"`
 }
 
 var GlobSchema = api.ToolDefinition{
 	Name:        "glob",
-	Description: "- Fast file pattern matching tool that works with any codebase size\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Returns matching file paths sorted by modification time\n- Use this tool when you need to find files by name patterns\n- When you are doing an open ended search that may require multiple rounds of globbing and grepping, use the Agent tool instead\n- You can call multiple tools in a single response. It is always better to speculatively perform multiple searches in parallel if they are potentially useful.",
+	Description: "- Fast file pattern matching tool that works with any codebase size\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Returns matching file paths sorted by modification time, relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Use this tool when you need to find files by name patterns\n- When you are doing an open ended search that may require multiple rounds of globbing and grepping, use the Agent tool instead\n- You can call multiple tools in a single response. It is always better to speculatively perform multiple searches in parallel if they are potentially useful.",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -35,7 +38,7 @@ var GlobSchema = api.ToolDefinition{
 			},
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "The directory to search in. If not specified, the current working directory will be used. IMPORTANT: Omit this field to use the default directory. DO NOT enter \"undefined\" or \"null\" - simply omit it for the default behavior. Must be a valid directory path if provided.",
+				"description": "The directory to search in. If not specified, the current working directory will be used. Returned matches are relative to this directory. IMPORTANT: Omit this field to use the default directory. DO NOT enter \"undefined\" or \"null\" - simply omit it for the default behavior. Must be a valid directory path if provided.",
 			},
 			"case_sensitive": map[string]interface{}{
 				"type":        "boolean",
@@ -100,5 +103,20 @@ func GlobHandler(session api.Session, params json.RawMessage) (interface{}, erro
 		return fi.ModTime().After(fj.ModTime())
 	})
 
-	return GlobResult{Matches: matches}, nil
+	// 对外给相对路径：必须在排序之后换算（`os.Stat` 要的是真实可访问的路径）。
+	// 用 `filepath.Rel` 而不是字符串去前缀：`path` 带 `..`、结尾带斜杠、
+	// 符号链接等情形下字符串裁剪都会算错，`Rel` 会做规范化和清理。
+	relative := make([]string, 0, len(matches))
+	for _, match := range matches {
+		rel, relErr := filepath.Rel(absSearchDir, match)
+		if relErr != nil {
+			// 退化：跨盘符（Windows）等无法求相对路径时保留原样，宁可给绝对
+			// 路径也不能丢结果。
+			relative = append(relative, match)
+			continue
+		}
+		relative = append(relative, rel)
+	}
+
+	return GlobResult{Matches: relative}, nil
 }

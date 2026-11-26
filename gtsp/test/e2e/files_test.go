@@ -148,6 +148,17 @@ func TestFiles_RoundtripAndExploration(t *testing.T) {
 		if len(matches) == 0 {
 			t.Fatalf("expected at least 1 .go match, got %v", res)
 		}
+		// 结果相对 `path`（这里是 "."，即工作目录）：不能是绝对路径，
+		// 且拼回工作目录后必须真实存在。
+		for _, m := range matches {
+			p, _ := m.(string)
+			if filepath.IsAbs(p) {
+				t.Errorf("expected path relative to %q, got absolute %q", ".", p)
+			}
+			if _, statErr := os.Stat(filepath.Join(s.workdir, p)); statErr != nil {
+				t.Errorf("relative match %q does not resolve under %q: %v", p, s.workdir, statErr)
+			}
+		}
 	})
 
 	t.Run("F6_grep_search", func(t *testing.T) {

@@ -56,6 +56,8 @@ Use `glob` when you know the naming convention of the files you're looking for (
 
 The result is a JSON array of file paths **relative to the `path` argument** (`path` defaults to the workspace root, so paths are relative to it), or an empty array `[]` if no files match. Paths are never absolute; a pattern that walks outside `path` yields a relative path containing `..` (e.g. `../main.go`). This matches the `path` convention of [`list_dir`](./list_dir.md) and keeps results independent of where the workspace is mounted.
 
+Ordering: matches are sorted by **file modification time, newest first** (not lexicographic), so the element order is meaningful — do not re-sort if you rely on "most recently changed first".
+
 ## Error Cases
 
 | Condition | Error message |

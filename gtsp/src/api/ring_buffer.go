@@ -147,8 +147,8 @@ func (r *RingBuffer) Append(p []byte) {
 
 // appendTail 在末尾追加 p，并维护 length / head / buf。
 //
-// 扩容一律**精确**分配（need = len(buf)+len(p)），严禁裸 append 触发 Go 的
-// 2x 增长策略——否则 cap(buf) 会超过 maxBytes，512 KB 的内存上界就形同虚设。
+// 扩容**永远夹到 maxBytes**：可以按需几何增长（避免小段追加的 O(n²) 拷贝），
+// 但 cap(buf) 绝不允许超过 maxBytes，512 KB 的内存上界恒成立。
 func (r *RingBuffer) appendTail(p []byte) {
 	maxBytes := r.maxBytes
 	n := len(p)
@@ -169,7 +169,18 @@ func (r *RingBuffer) appendTail(p []byte) {
 	space := maxBytes - len(r.buf)
 	if n <= space {
 		if cap(r.buf)-len(r.buf) < n {
-			grown := make([]byte, len(r.buf), len(r.buf)+n)
+			// 扩容夹到 maxBytes 的几何增长：`cap(buf) <= maxBytes` 的内存上界
+			// 仍然成立，同时避免「每次小段追加都整块 copy」的 O(n²)。
+			// Layer 2 会按行把一段流拆成多个小 WriteAt（每行 2 次），精确
+			// 分配在这种粒度下会把 160 KB 的写入放大成 GB 级拷贝。
+			want := len(r.buf) * 2
+			if want < len(r.buf)+n {
+				want = len(r.buf) + n
+			}
+			if want > maxBytes {
+				want = maxBytes
+			}
+			grown := make([]byte, len(r.buf), want)
 			copy(grown, r.buf)
 			r.buf = grown
 		}

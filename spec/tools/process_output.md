@@ -6,7 +6,7 @@ Retrieve output from a background process, incrementally or from the tail, and c
 
 Use `process_output` after receiving a `process_id` from `execute_bash`. Three ways to use it:
 
-- **Poll for completion / new output**: `block: false` + the `stdout_offset` / `stderr_offset` you got last time.
+- **Poll for completion / new output**: `block: false` + the `stdout_offset` / `stderr_offset` you got last time (they are *committed* byte positions: bytes finalized by a newline or by the EOF flush).
 - **Wait for the process (and its surviving descendants) to finish**: `block: true` with a `timeout`.
 - **Just look at the latest result**: no output parameters — the default mode returns the **tail** of each stream.
 
@@ -50,7 +50,7 @@ A command that completes synchronously **without** surviving descendants produce
 | `stdout_offset` | `integer` | No | `null` (tail mode) | Explicit incremental read start for stdout. `minimum: 0`. Omit it to get the default tail mode. |
 | `stderr_offset` | `integer` | No | `null` (tail mode) | Explicit incremental read start for stderr. `minimum: 0`. |
 | `tail_lines` | `integer` | No | `null` | Return at most the last N lines of **both** streams. `minimum: 1`, `maximum: 1000`; values `> 1000` are silently clamped to `1000`. **Mutually exclusive** with `stdout_offset` / `stderr_offset`. |
-| `include_output` | `boolean` | No | `true` | When `false`, no output is returned at all (zero-copy status read) and the cursors advance to the latest position. Use `tail_lines`, or pass an earlier `*_offset`, afterwards to read the results. |
+| `include_output` | `boolean` | No | `true` | When `false`, no output is returned at all (zero-copy status read) and the cursors advance to the latest **finalized** position (`max(passed offset, committed bytes)`). Use `tail_lines`, or pass an earlier `*_offset`, afterwards to read the results. |
 
 ## Response
 
@@ -65,8 +65,9 @@ A command that completes synchronously **without** surviving descendants produce
         "running": false,
         "exit_code": 0,
         "truncated": true,
-        "stdout_offset": 1048576,
-        "stderr_offset": 0
+        "stdout_offset": 532480,
+        "stderr_offset": 0,
+        "stdout_pending_bytes": 0
     }
 }
 ```
@@ -110,53 +111,56 @@ Handover / leftover example (main shell exited, a descendant is still alive):
 | `stdout` / `stderr` | `string` | The truncated text of that stream (see [Output Limits](#output-limits)). May contain markers, so **`len(stdout)` is not the number of bytes it represents** — never derive a cursor from it. These are **text** fields: when the result is serialized, every invalid UTF-8 byte becomes U+FFFD, so do not use them to carry binary data (write a file and read it with `read_file`, or `base64`-encode it). The buffer itself never drops the stream's leading bytes, even when the first byte is a UTF-8 continuation byte. |
 | `running` | `boolean` | `true` while the main process is alive **or** any surviving descendant is alive. |
 | `exit_code` | `integer` \| `null` | Exit code, only when `running == false`. **`null`** while the main process is still running **and also** when the main process exited but descendants are still alive. |
-| `truncated` | `boolean` | Stream-level completeness flag: `clipped \|\| stdout_overflow \|\| stderr_overflow`. |
+| `truncated` | `boolean` | Stream-level completeness flag: `clipped \|\| stdout_overflow \|\| stderr_overflow`. In **explicit `*_offset` mode this is only set when bytes were actually lost** (`*_offset_expired`); walking a large stream page by page is *not* truncation — use `has_more` to continue. |
 | `stdout_offset` / `stderr_offset` | `integer` | Continuation cursors: bytes-absolute positions to pass back as `stdout_offset` / `stderr_offset` next call. Always present. |
 | `stdout_overflow` / `stderr_overflow` | `boolean` | Present (omitempty) when that stream's ring buffer had to evict its oldest bytes; those bytes are gone for good. In a future Phase 2 file-backed buffer (`false` always) nothing is evicted. |
 | `stdout_offset_expired` / `stderr_offset_expired` | `boolean` | Present (omitempty) when the `offset` you passed was already overwritten. **Even then, the returned `*_offset` is a valid new cursor — continue from it, do not reset to 0.** |
 | `leftover_processes` | `object` | Present (omitempty) when the main process exited but descendants are alive: `{alive, tree: {pid, ppid, command, alive, children}}`. |
+| `has_more` | `boolean` | Present (omitempty, `true` only) in explicit `*_offset` mode: more **finalized** bytes remain beyond the returned `*_offset`. Loop until it is absent instead of parsing the trailing marker. |
+| `stdout_pending_bytes` / `stderr_pending_bytes` | `integer` | Present (omitempty, `> 0` only): bytes written but not yet finalized into a complete line (`TotalBytes - CommittedBytes`). A non-zero value with an empty page body means the stream has an unterminated tail (an interactive prompt or a `\r` progress bar); read the default tail mode to see it now — it becomes readable through `*_offset` once a newline (or EOF) finalizes it. |
 
 ## Output Limits
 
-The buffer per stream is a 512 KB ring (`DefaultProcRingBytes`); the truncation limit per call is **1000 lines / 50 KB per stream**, with a 256-byte marker budget reserved so the total never exceeds the byte limit.
+The buffer per stream keeps the **true first 4 KB** (`DefaultHeadBytes`, never evicted) plus a **512 KB sliding tail ring** (`DefaultProcRingBytes`), so both the beginning and the end of a stream survive; only the middle can be lost. The truncation limit per call is **300 lines / 20 KB per stream** (`tail_lines` may raise the line cap to 1000, but never the byte cap), with a 256-byte marker budget reserved so the total never exceeds the byte limit.
+
+`*_offset` cursors count **finalized** bytes (the pending, not-yet-newline-terminated tail is excluded). That is why an offset page can be empty while output is still arriving: an unterminated progress frame is visible in tail mode and reported by `*_pending_bytes`, but only becomes readable through `*_offset` after it is finalized.
 
 Three modes:
 
 | Mode | Trigger | What you get |
 |---|---|---|
-| **Tail** (default) | no `stdout_offset` / `stderr_offset` / `tail_lines` | The last ≤ 1000 lines and ≤ 50 KB of each stream — i.e. the latest result, not a repeated head. To inspect the beginning, pass `stdout_offset: 0`. |
-| **Tail with N lines** | `tail_lines: N` | The last ≤ N lines (N clamped to 1000) and ≤ 50 KB of each stream. |
-| **Prefix** (sequential pagination) | explicit `stdout_offset` / `stderr_offset` | Up to ≤ 1000 lines / ≤ 50 KB starting at that byte offset, plus a trailing marker when more bytes remain. |
+| **Tail** (default) | no `stdout_offset` / `stderr_offset` / `tail_lines` | The last ≤ 300 lines and ≤ 20 KB of each stream — i.e. the latest result, not a repeated head. To inspect the beginning, pass `stdout_offset: 0`. |
+| **Tail with N lines** | `tail_lines: N` | The last ≤ N lines (N clamped to 1000) and ≤ 20 KB of each stream. |
+| **Prefix** (sequential pagination) | explicit `stdout_offset` / `stderr_offset` | Up to ≤ 300 lines / ≤ 20 KB of **finalized** bytes starting at that offset, plus `has_more` and a trailing marker when more finalized bytes remain. |
 
 **Prefix mode contracts** (read these before writing pagination code):
 
 1. **Page boundaries may fall inside a line.** Do not re-align to lines yourself; just pass the returned offset back.
-2. **Page size is not exact — the deviation has no fixed sign.** The read interface only guarantees that the **start** is rune-aligned. To avoid cutting a multi-byte character at the end, the page boundary is extended with `utf8Ceil` (up to +3 bytes) and then pulled back by `trimPartialRuneSuffix` (a `floor`); the resulting length therefore differs from the window by **at most 3 bytes in absolute value, in either direction** (a pure floor is not viable: with a 1-byte window and a 3-byte rune it would floor to an empty page and never advance). Any check like `len(page) == window` is wrong. Implementation anchor: `gtsp/src/api/process.go:272-290` (overshoot then re-read ≤3 bytes) and `:208` (`trimPartialRuneSuffix`).
-   - **Two layers, two contracts — do not mix them.** *Buffer layer* (this section): `|len(page) - window| <= 3`, sign not guaranteed. *Tool layer*: only the end-to-end guarantee that the final `len(stdout) <= 50 KB` per stream (asserted by `gtsp/test/unit/process_output_protocol_test.go:334`). Do **not** turn the buffer-level ±3 window arithmetic into a tool-level contract (`window + 3` style assertions are wrong).
-   - **The tool leaves 4 bytes of headroom.** `renderPrefix` asks the buffer for `window - utf8.UTFMax` bytes (`execute_bash.go:533`) so the rune extension can never push a page past the byte budget. Consequence: **lossless** multi-byte pagination reports `truncated: false` (before that change a straddling rune made `clipped` trip and `truncated` became a false positive, even though the concatenation was already byte-exact).
-3. **Concatenation is byte-exact.** Feeding each returned offset back and concatenating the page bodies reproduces the retained stream byte-for-byte (before the buffer overflow point); after overflow, the concatenation equals the tail of the stream.
+2. **The buffer layer is pure bytes.** `ProcBuffer.ReadFrom` does no UTF-8 work at all: `len(page) == min(window, committed - offset)` exactly, and a page may end inside a multi-byte character. Rune alignment happens **once, at the tool layer**, on the page tail only (and never when the page ends at a `\n` boundary). Consequence: a lossless multi-byte pagination reports `truncated: false` and `has_more: true`; it is not truncation.
+3. **Concatenation is byte-exact.** Feeding each returned offset back and concatenating the page bodies reproduces the retained stream byte-for-byte (before the buffer overflow point); after overflow, the concatenation equals the tail of the stream. Across pages, the page boundary is a rune boundary, so the concatenation is also valid UTF-8.
+4. **Pages only carry finalized bytes.** A page never ends with an unterminated line: the last partial line (a prompt, a `\r` progress frame) stays pending (`*_pending_bytes`) and appears in the next page after a newline finalizes it. Tail mode is the way to watch it live.
 
 Markers you may see inside `stdout` / `stderr`:
 
 | Marker | Meaning |
 |---|---|
-| `... (N bytes omitted) ...` | Head+Tail truncation dropped N bytes in the middle (only produced by `execute_bash`). |
-| `... (N bytes earlier output evicted by buffer) ...` | Fast path: the whole retained range fits the budget, but the ring buffer had already overwritten older bytes. **`N` is the total number of bytes permanently unavailable before the retained range** — the ring overwrite **plus** up to 3 bytes skipped for UTF-8 alignment (`api/process.go:303`, `EvictedBytes = alignCeil(start)`). It is a **real byte count**, not an alignment artefact. Emitted only when `N > 0`. |
-| `... (N bytes earlier output evicted by buffer; M bytes omitted) ...` | **Both at once**: buffer overflowed **and** Head+Tail dropped a middle chunk. `N` has the same meaning as above (total evicted, real count); `M` is the omitted middle. |
+| `... (N bytes omitted) ...` | Head+Tail truncation dropped N bytes between the true head and the true tail (only produced by `execute_bash`). |
+| `... (N bytes omitted; M bytes evicted by buffer) ...` | **Both at once**: the ring buffer evicted M bytes that are not covered by the true head, **and** Head+Tail dropped N bytes in the middle. Both numbers are real byte counts. |
 | `... (N bytes earlier output omitted/evicted) ...` | Tail mode: N earlier bytes are not included (evicted and/or beyond the line/byte window). |
-| `... (N bytes evicted by buffer before this point) ...` | Your `stdout_offset` was already overwritten (`*_offset_expired: true`). |
-| `... (N bytes skipped for UTF-8 alignment) ...` | The offset you passed was mid-character (`> 0` and inside a rune); it was advanced to the next character boundary. **Never emitted for `stdout_offset: 0`** — the stream head is not treated as mid-character. |
-| `... (N bytes remaining in buffer) ...` | Prefix mode: N bytes remain after this page; read again with the returned offset. |
+| `... (N bytes evicted by buffer before this point) ...` | Your `stdout_offset` was already overwritten (`*_offset_expired: true`); the returned cursor is the new valid starting point. |
+| `... (N bytes remaining in buffer) ...` | Prefix mode: N **finalized** bytes remain after this page; pass the returned offset (or check `has_more`). |
+
+There is no alignment marker any more: the buffer layer never skips bytes, so a page start is always the offset you asked for (or `start_offset` after eviction).
 
 ## Parameter Combination Matrix
 
 | Combination | `stdout` / `stderr` behavior | `*_offset` returned | `truncated` | `*_offset_expired` | Validation |
 |---|---|---|---|---|---|
-| none (default tail mode) | tail mode for each stream (≤ 1000 lines, ≤ 50 KB) | `totalBytes` of each stream | `clipped \|\| *_overflow` | omitted (`false`) | `process_id == ""` → `protocol/invalid_params` |
-| only `stdout_offset` | stdout = prefix pagination; stderr = default tail mode | `stdout_offset = min(nextBaseOffset + deliveredBytes, totalBytes)`; echoed unchanged when `offset >= totalBytes`; `stderr_offset = stderrTotal` | `clipped \|\| *_overflow` | stdout: `offset < startOffset`; stderr: omitted | `offset < 0` → `protocol/invalid_params` |
-| `tail_lines` | last N lines of each stream (split on `\n` only) | `totalBytes` of each stream | `clipped \|\| *_overflow` | omitted (`false`) | `tail_lines <= 0` → `protocol/invalid_params`; `> 1000` clamped |
+| none (default tail mode) | tail mode for each stream (≤ 300 lines, ≤ 20 KB) | `committedBytes` of each stream | `hasByteTrunc \|\| *_overflow` | omitted (`false`) | `process_id == ""` → `protocol/invalid_params` |
+| only `stdout_offset` | stdout = prefix pagination; stderr = default tail mode | `stdout_offset = nextBaseOffset + deliveredBytes` (echoed unchanged when `offset >= committedBytes`); `stderr_offset = stderrCommittedBytes` | `stdout_offset_expired \|\| *_overflow` (**never** for lossless pagination) | stdout: `offset < startOffset`; stderr: omitted | `offset < 0` → `protocol/invalid_params` |
+| `tail_lines` | last N lines of each stream (split on `\n` only) | `committedBytes` of each stream | `hasByteTrunc \|\| *_overflow` | omitted (`false`) | `tail_lines <= 0` → `protocol/invalid_params`; `> 1000` clamped |
 | `tail_lines` + any `*_offset` | — | — | — | — | `protocol/invalid_params` (mutually exclusive) |
-| `include_output: false` (may be combined with a legal `offset` or `tail_lines`) | `""` / `""` — truncation and expiry are skipped entirely | `max(passedOffset, totalBytes)` per stream | `*_overflow` only | always omitted (`false`) | parameter range and exclusivity checks still apply |
+| `include_output: false` (may be combined with a legal `offset` or `tail_lines`) | `""` / `""` — truncation and expiry are skipped entirely | `max(passedOffset, committedBytes)` per stream | `*_overflow` only | always omitted (`false`) | parameter range and exclusivity checks still apply |
 
 ## Error Cases
 

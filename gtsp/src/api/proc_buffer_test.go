@@ -498,6 +498,42 @@ func TestProcBufferOversizedSingleWrite(t *testing.T) {
 	}
 }
 
+// TestProcBufferOversizedSingleLineBeyondRing 覆盖 > 512 KB 的超长单行：
+// 单次写入超过整个尾环容量时 ring 只保留最后 512 KB，真头仍是流的前 4 KB，
+// Committed 由 max(lineStart, Start()) 决定（不至指向已被淘汰的字节）。
+func TestProcBufferOversizedSingleLineBeyondRing(t *testing.T) {
+	b := &ProcBuffer{}
+	payload := bytes.Repeat([]byte("中"), 200*1024) // 614400 B，单行无换行
+	n, err := b.Write(payload)
+	if err != nil || n != len(payload) {
+		t.Fatalf("Write = (%d,%v), want (%d,nil)", n, err, len(payload))
+	}
+
+	st := b.Stats()
+	wantStart := int64(len(payload) - DefaultProcRingBytes)
+	if st.TotalBytes != int64(len(payload)) || st.StartOffset != wantStart {
+		t.Fatalf("stats = %+v, want total %d / start %d", st, len(payload), wantStart)
+	}
+	if st.CommittedBytes != wantStart || st.PendingBytes != int64(DefaultProcRingBytes) {
+		t.Fatalf("stats = %+v, want committed %d / pending %d", st, wantStart, DefaultProcRingBytes)
+	}
+	if got, want := b.String(), string(payload[wantStart:]); got != want {
+		t.Fatalf("retained tail diverged from the source stream")
+	}
+	if cap := b.ring.Cap(); cap > DefaultProcRingBytes {
+		t.Fatalf("ring cap = %d, want <= %d", cap, DefaultProcRingBytes)
+	}
+
+	// 真头必须是流的前 4 KB，与"保留区间开头"无关。
+	snap := b.ReadHeadTail(DefaultHeadBytes, 32*1024)
+	if !snap.Split {
+		t.Fatalf("expected a split snapshot, got split=false total=%d", snap.TotalBytes)
+	}
+	if got, want := string(snap.Head), string(payload[:DefaultHeadBytes]); got != want {
+		t.Fatalf("true head is not the stream's first %d bytes", DefaultHeadBytes)
+	}
+}
+
 // TestProcBufferOffsetBoundaries 覆盖 ReadFrom 的游标边界：不回退、过期上报、越界回显。
 func TestProcBufferOffsetBoundaries(t *testing.T) {
 	b := &ProcBuffer{MaxBytes: 16}

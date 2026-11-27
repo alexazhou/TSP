@@ -69,7 +69,7 @@ Use [`process_output`](./process_output.md) to retrieve output and check whether
 | `exit_code` | `integer` | The command's exit code. `0` indicates success. Non-zero indicates failure. |
 | `truncated` | `boolean` | `true` if `stdout` or `stderr` was clipped, **or** if either stream's buffer overflowed (`stdout_overflow` / `stderr_overflow`). |
 | `stdout_overflow` / `stderr_overflow` | `boolean` | Present (omitempty) when that stream's 512 KB ring buffer had to evict its oldest bytes for good. |
-| `stdout_offset` / `stderr_offset` | `integer` | Present (omitempty) on **handover** results only — the cursors to pass to `process_output` for reading what comes after this snapshot. |
+| `stdout_offset` / `stderr_offset` | `integer` | Present (omitempty) on **handover** results only — the cursors to pass to `process_output` for reading what comes after this snapshot (committed byte positions). |
 
 A non-zero `exit_code` does **not** produce an Error Response — the result is still returned with `type: "result"`. This allows the caller to inspect partial output and stderr.
 
@@ -99,7 +99,7 @@ A non-zero `exit_code` does **not** produce an Error Response — the result is 
 | `stdout` | `string` | Output collected during the `task_timeout` window, **truncated Head+Tail** — never the raw buffer (that could be hundreds of KB). |
 | `stderr` | `string` | Same for stderr. |
 | `truncated` | `boolean` | `true` if either stream was clipped or overflowed. |
-| `stdout_offset` / `stderr_offset` | `integer` | Continuation cursors for `process_output` (snapshot `totalBytes`). Pass them back to read only newer output; pass `0` to re-read what the buffer still retains. |
+| `stdout_offset` / `stderr_offset` | `integer` | Continuation cursors for `process_output` (snapshot of `committedBytes`: bytes already finalized by a newline, or by the EOF flush). Pass them back to read only newer output; pass `0` to re-read what the buffer still retains. |
 | `stdout_overflow` / `stderr_overflow` | `boolean` | Present (omitempty) when that stream's ring buffer evicted its oldest bytes. |
 
 Per `spec/Protocol.md`, the server emits a `process/pending` event at the same time:
@@ -165,27 +165,25 @@ Use [`process_output`](./process_output.md) to retrieve output and check whether
 
 ## Output Limits
 
-Per stream: at most **1000 lines and 50 KB** per call, with a 256-byte marker budget reserved so the total never exceeds the byte limit. The buffer itself is a 512 KB ring per stream (`DefaultProcRingBytes`), so older bytes may be evicted before you read them.
+Per stream: at most **300 lines and 20 KB** per call, with a 256-byte marker budget reserved so the total never exceeds the byte limit. The buffer itself keeps the **true first 4 KB** (`DefaultHeadBytes`, never evicted) plus a **512 KB sliding tail ring** (`DefaultProcRingBytes`), so the beginning and the end of a stream both survive; only the middle can be lost.
 
 ### Head+Tail truncation (synchronous results and timeout promotion)
 
-Truncation keeps **both ends**: the head keeps context (up to the first 200 lines / 20 % of the budget) and the tail keeps the failure/result (up to the last 800 lines / 80 %). The dropped middle is replaced by a single marker.
+Truncation keeps **both ends**: the head is the stream's true first bytes (up to 80 lines / 4 KB) and the tail keeps the failure/result (up to 220 lines, using whatever byte budget the head left over). The dropped middle is replaced by a single marker.
 
 **All marker forms `execute_bash` can emit** — match on the fragments, not on the whole string:
 
 | Form | When |
 |---|---|
-| `... (M bytes omitted) ...` | Head+Tail dropped `M` bytes from the middle; buffer did **not** overflow |
-| `... (N bytes earlier output evicted by buffer) ...` | Short stream that fits the byte/line budget, **but** the ring buffer already overwrote older bytes — fast path only (notice prepended to the whole retained range). `N` = total evicted before the retained range (ring overwrite + up to 3 B UTF-8 alignment), a **real byte count** |
-| `... (N bytes earlier output evicted by buffer; M bytes omitted) ...` | **Both at once** — the ring overflowed **and** Head+Tail dropped a middle chunk. Common for long-running chatty commands. `N` = total evicted (real count), `M` = omitted middle |
+| `... (M bytes omitted) ...` | Head+Tail dropped `M` bytes between the true head and the true tail; buffer did **not** overflow |
+| `... (M bytes omitted; N bytes evicted by buffer) ...` | **Both at once** — the ring evicted `N` bytes that the true head does not cover, **and** Head+Tail dropped `M` bytes in the middle. Common for long-running chatty commands |
 
 ```
 ... (53248 bytes omitted) ...
-... (65536 bytes earlier output evicted by buffer) ...
-... (35712 bytes earlier output evicted by buffer; 516288 bytes omitted) ...
+... (35712 bytes omitted; 163840 bytes evicted by buffer) ...
 ```
 
-> **`N` is a real byte count, not an alignment artefact.** It is the total bytes permanently unavailable before the retained range: the ring overwrite **plus** up to 3 bytes skipped for UTF-8 alignment (`api/process.go:303`, `EvictedBytes = alignCeil(start)`). A long-running command therefore shows a large `N` (e.g. `560000 − 512 KB = 35712`), not `0`. Since the alignment skip can only happen at a real page boundary (`offset > 0`), `N > 0` now happens **exactly when** the ring overflowed — `*_overflow` and `N` can no longer disagree.
+> **`N` is a real byte count.** It is the number of bytes permanently unavailable *outside* the true head: `StartOffset - len(head)` when positive, i.e. `N > 0` happens **exactly when** the ring overflowed beyond the 4 KB head — `*_overflow` and `N` can no longer disagree. The true head is never reported as evicted.
 
 ### `stdout` / `stderr` are text, not a binary channel
 
@@ -194,15 +192,16 @@ Both fields are JSON strings, so they can only carry text: when the result is se
 - **Byte-exact round-tripping only holds for valid UTF-8 output.** For binary/GBK/partial-rune output the corruption already happens in the JSON layer, before any of the buffer logic.
 - **Never use `stdout` to carry binary data.** Write it to a file and read it back with `read_file`, or `base64`-encode it.
 
-What the buffer no longer does is drop bytes *before* that serialization: the **stream head is never treated as mid-character**, so even when the first byte is a UTF-8 continuation byte (`0x80`–`0xBF`) all leading bytes are returned (see `TestInvalidUTF8StreamHeadIsNotDropped`). Pagination skips for alignment still apply at genuine mid-stream page boundaries, where the skipped bytes are re-readable on the next page only if the writer's stream was valid UTF-8 there.
+The buffer layer never drops or aligns bytes: it is a pure byte container (`[0, 4 KB)` true head + sliding tail ring), so even when the first byte is a UTF-8 continuation byte (`0x80`–`0xBF`) every leading byte is returned (see `TestInvalidUTF8StreamHeadIsNotDropped`). Rune alignment happens only when the renderer cuts a page/head/tail boundary, and it never skips bytes that a later page would have to re-read.
 
 `truncated: true` therefore means "text was clipped **or** the buffer evicted older bytes" — it never means the tail was dropped: the tail is always preserved.
 
 | Limit | Value | Behavior on exceed |
 |---|---|---|
-| Max lines (stdout or stderr) | 1000 lines | Head+Tail clipped; `truncated: true` |
-| Max bytes (stdout or stderr) | 50 KB | Head+Tail clipped; `truncated: true` |
-| Buffer per stream | 512 KB ring | Oldest bytes evicted; `stdout_overflow` / `stderr_overflow: true` |
+| Max lines (stdout or stderr) | 300 lines | Head+Tail clipped; `truncated: true` |
+| Max bytes (stdout or stderr) | 20 KB | Head+Tail clipped; `truncated: true` |
+| True head per stream | 4 KB | Never evicted; always shown first in Head+Tail mode |
+| Buffer per stream | 512 KB tail ring | Oldest bytes evicted; `stdout_overflow` / `stderr_overflow: true` |
 
 ## Error Cases
 
@@ -256,7 +255,7 @@ Waits up to 120 seconds. If the build is still running, terminates the entire pr
 {"id":"6","method":"tool","tool":"execute_bash","input":{"command":"cargo build 2>&1","task_timeout":30}}
 ```
 
-If the command is promoted to background, the returned `stdout` is already Head+Tail truncated and `stdout_offset` points at the snapshot end. Then poll incrementally:
+If the command is promoted to background, the returned `stdout` is already Head+Tail truncated and `stdout_offset` points at the snapshot's committed position (an unterminated progress frame is shown in the text but only becomes readable through the cursor after it is finalized). Then poll incrementally:
 
 ```json
 {"id":"7","method":"tool","tool":"process_output","input":{"process_id":"proc_1","block":false,"stdout_offset":262144}}

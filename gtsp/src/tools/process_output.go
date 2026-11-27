@@ -28,19 +28,30 @@ type ProcessOutputResult struct {
 	StdoutOffsetExpired bool                   `json:"stdout_offset_expired,omitempty"`
 	StderrOffsetExpired bool                   `json:"stderr_offset_expired,omitempty"`
 	LeftoverProcesses   *pal.LeftoverProcesses `json:"leftover_processes,omitempty"`
+	// HasMore is set in explicit-offset mode when finalized bytes remain beyond
+	// the returned cursor. Lossless pagination uses this instead of Truncated.
+	HasMore bool `json:"has_more,omitempty"`
+	// StdoutPendingBytes/StderrPendingBytes report the unterminated tail
+	// (TotalBytes - CommittedBytes). A non-zero value with an empty page means
+	// there is output (prompt / progress bar) not yet finalized by a newline;
+	// read the default tail mode to see it now.
+	StdoutPendingBytes int64 `json:"stdout_pending_bytes,omitempty"`
+	StderrPendingBytes int64 `json:"stderr_pending_bytes,omitempty"`
 }
 
 var ProcessOutputSchema = api.ToolDefinition{
 	Name: "process_output",
 	Description: "- Retrieves output from a running or completed background process\n" +
 		"- process_id comes from: execute_bash with run_in_background:true, a task_timeout promotion (timeout_action:'background'), or a sync run that exited but left descendants alive (handover)\n" +
-		"- Default (no stdout_offset/stderr_offset/tail_lines) returns the TAIL of each stream: at most the last 1000 lines and at most 50 KB - i.e. the latest result, not a repeated 20% head\n" +
+		"- Default (no stdout_offset/stderr_offset/tail_lines) returns the TAIL of each stream: at most the last 300 lines and at most 20 KB - i.e. the latest result, not a repeated 20% head\n" +
 		"- Incremental polling: pass back the stdout_offset/stderr_offset you got last time to read only new bytes; pass 0 to re-read what the buffer still retains\n" +
 		"- tail_lines: at most the last N lines (max 1000) of both streams; do not combine tail_lines with *_offset (mutually exclusive)\n" +
 		"- include_output:false skips the output entirely (zero-copy) and just advances the cursors - ideal for wait loops\n" +
 		"- block:true (default) waits for the process (and any surviving descendants) to finish, up to timeout ms; timeout > 60000 is clamped to 60000, timeout <= 0 returns immediately\n" +
-		"- Output is bounded by the stream ring buffer and by a 1000 lines / 50 KB per-call truncation limit; markers such as '... (N bytes omitted) ...' are inserted where text was dropped\n" +
+		"- Output is bounded by the buffer (true first 4 KB + last 512 KB per stream) and by a 300 lines / 20 KB per-call truncation limit; markers such as '... (N bytes omitted) ...' or '... (N bytes omitted; M bytes evicted by buffer) ...' are inserted where text was dropped\n" +
+		"- Lossless pagination is not truncation: with an explicit *_offset, truncated is only set when bytes were lost (offset already evicted); has_more tells you a next page exists\n" +
 		"- Never infer the next cursor from len(stdout): use the returned stdout_offset/stderr_offset (they account for dropped markers and rune alignment)\n" +
+		"- If an explicit *_offset page comes back empty while *_pending_bytes > 0, the stream has unterminated output (prompt / progress bar); read the default tail mode to see it now\n" +
 		"- running is true while the main process lives OR surviving descendants exist; exit_code is null in both those cases\n" +
 		"- Process IDs are only valid while the server session is active; they are lost on server restart",
 	InputSchema: map[string]interface{}{
@@ -77,7 +88,7 @@ var ProcessOutputSchema = api.ToolDefinition{
 			},
 			"include_output": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Defaults to true. When false, no output is returned at all (zero-copy) and the cursors advance to the latest position; use tail_lines or an earlier *_offset afterwards to read results.",
+				"description": "Defaults to true. When false, no output is returned at all (zero-copy) and the cursors advance to the latest finalized position (committed bytes); use tail_lines or an earlier *_offset afterwards to read results.",
 			},
 		},
 		"required":             []string{"process_id"},
@@ -110,6 +121,8 @@ type streamRead struct {
 	clipped  bool
 	overflow bool
 	expired  bool
+	hasMore  bool
+	pending  int64
 }
 
 // readStream applies the mode for one stream:
@@ -119,18 +132,34 @@ type streamRead struct {
 //	neither          -> default tail mode (1000 lines)
 func readStream(buf *api.ProcBuffer, offset *int64, tailLines int, hasTail bool) streamRead {
 	if offset != nil && !hasTail {
-		text, next, clipped, overflow, expired, _ := renderPrefix(buf, *offset)
-		return streamRead{text: text, offset: next, clipped: clipped, overflow: overflow, expired: expired}
+		pg := renderPrefix(buf, *offset)
+		return streamRead{
+			text:     pg.Text,
+			offset:   pg.Next,
+			clipped:  pg.Clipped,
+			overflow: pg.Overflow,
+			expired:  pg.Expired,
+			hasMore:  pg.HasMore,
+			pending:  pg.PendingBytes,
+		}
 	}
 	// Tail modes: snapshot the cursor BEFORE rendering so that any output landing
 	// in between is re-read next time (duplicate) rather than silently skipped.
-	total := buf.Stats().TotalBytes
-	lines := maxOutputLines
+	// The cursor is CommittedBytes: an unterminated progress frame is shown by
+	// this call but only becomes readable through the cursor once finalized.
+	stats := buf.Stats()
+	lines := defaultOutputLines
 	if hasTail {
 		lines = tailLines
 	}
 	text, clipped, overflow := renderTail(buf, lines)
-	return streamRead{text: text, offset: total, clipped: clipped, overflow: overflow}
+	return streamRead{
+		text:     text,
+		offset:   stats.CommittedBytes,
+		clipped:  clipped,
+		overflow: overflow,
+		pending:  stats.PendingBytes,
+	}
 }
 
 func ProcessOutputHandler(session api.Session, params json.RawMessage) (interface{}, error) {
@@ -150,14 +179,14 @@ func ProcessOutputHandler(session api.Session, params json.RawMessage) (interfac
 	}
 
 	hasTail := p.TailLines != nil
-	tailLines := maxOutputLines
+	tailLines := defaultOutputLines
 	if hasTail {
 		if *p.TailLines <= 0 {
 			return nil, invalidProcessOutputParams("tail_lines must be >= 1, got %d", *p.TailLines)
 		}
 		tailLines = *p.TailLines
-		if tailLines > maxOutputLines {
-			tailLines = maxOutputLines
+		if tailLines > maxTailLines {
+			tailLines = maxTailLines
 		}
 		if p.StdoutOffset != nil || p.StderrOffset != nil {
 			return nil, invalidProcessOutputParams("tail_lines is mutually exclusive with stdout_offset/stderr_offset")
@@ -247,14 +276,16 @@ func ProcessOutputHandler(session api.Session, params json.RawMessage) (interfac
 		// Zero-copy status read: no truncation, no expiry evaluation.
 		stdoutStats := bp.Stdout.Stats()
 		stderrStats := bp.Stderr.Stats()
-		res.StdoutOffset = stdoutStats.TotalBytes
-		res.StderrOffset = stderrStats.TotalBytes
+		res.StdoutOffset = stdoutStats.CommittedBytes
+		res.StderrOffset = stderrStats.CommittedBytes
 		if p.StdoutOffset != nil && *p.StdoutOffset > res.StdoutOffset {
 			res.StdoutOffset = *p.StdoutOffset
 		}
 		if p.StderrOffset != nil && *p.StderrOffset > res.StderrOffset {
 			res.StderrOffset = *p.StderrOffset
 		}
+		res.StdoutPendingBytes = stdoutStats.PendingBytes
+		res.StderrPendingBytes = stderrStats.PendingBytes
 		res.Truncated = stdoutStats.Overflow || stderrStats.Overflow
 		res.StdoutOverflow = stdoutStats.Overflow
 		res.StderrOverflow = stderrStats.Overflow
@@ -272,6 +303,9 @@ func ProcessOutputHandler(session api.Session, params json.RawMessage) (interfac
 	res.StderrOverflow = stderrRead.overflow
 	res.StdoutOffsetExpired = stdoutRead.expired
 	res.StderrOffsetExpired = stderrRead.expired
+	res.HasMore = stdoutRead.hasMore || stderrRead.hasMore
+	res.StdoutPendingBytes = stdoutRead.pending
+	res.StderrPendingBytes = stderrRead.pending
 	res.Truncated = stdoutRead.clipped || stderrRead.clipped || stdoutRead.overflow || stderrRead.overflow
 	return res, nil
 }

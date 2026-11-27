@@ -75,6 +75,21 @@ func waitFor(t *testing.T, session api.Session, id string) tools.ProcessOutputRe
 	if out.Running {
 		t.Fatalf("process %s still running after 20s", id)
 	}
+	// 「主进程退出」不等于「管道读完」：io.Copy 可能还在写最后几 KB，
+	// block:true 只等 waitChan。为了让后续 Stats 断言不依赖调度时序，
+	// 这里轮询到 totalBytes 稳定为止（进程已退出 ⇒ 最终必然稳定）。
+	prev := int64(-1)
+	for i := 0; i < 500; i++ {
+		cur := mustProcessOutput(t, session, map[string]interface{}{
+			"process_id": id, "include_output": false,
+		}).StdoutOffset
+		if cur == prev {
+			break
+		}
+		prev = cur
+		time.Sleep(10 * time.Millisecond)
+	}
+	out.StdoutOffset = prev
 	return out
 }
 
@@ -130,9 +145,15 @@ func TestProcessOutputPaginationCursors(t *testing.T) {
 		if page.StdoutOffset > total {
 			t.Fatalf("page %d: cursor %d overshoots totalBytes %d", pages, page.StdoutOffset, total)
 		}
-		if want := page.StdoutOffset < total; page.Truncated != want {
-			t.Fatalf("page %d: truncated = %v, want %v (cursor %d of %d)",
-				pages, page.Truncated, want, page.StdoutOffset, total)
+		// 无损分页不是截断：truncated 只在真丢字节（offset 被淘汰）时置位，
+		// "还有下一页"由 has_more 表达。
+		if page.Truncated {
+			t.Fatalf("page %d: lossless pagination must keep truncated=false (cursor %d of %d)",
+				pages, page.StdoutOffset, total)
+		}
+		if want := page.StdoutOffset < total; page.HasMore != want {
+			t.Fatalf("page %d: has_more = %v, want %v (cursor %d of %d)",
+				pages, page.HasMore, want, page.StdoutOffset, total)
 		}
 		offset = page.StdoutOffset
 		pages++
@@ -140,8 +161,8 @@ func TestProcessOutputPaginationCursors(t *testing.T) {
 	if offset != total {
 		t.Fatalf("final cursor = %d, want %d", offset, total)
 	}
-	// 页数有界：每页同时受 50 KB - markerBudget 与 1000 行两个上限约束。
-	// 本流每行 8 B，1000 行 = 8000 B 才是实际生效的窗口，故按行数算下界。
+	// 页数有界：每页同时受 20 KB - markerBudget 与 300 行两个上限约束。
+	// 本流每行 8 B，300 行 = 2400 B 才是实际生效的窗口，故按行数算下界。
 	byBytes := int(total/(maxOutputBytesForTest-markerBudgetForTest)) + 2
 	byLines := 20000/maxOutputLinesForTest + 2
 	maxPages := byBytes
@@ -154,9 +175,10 @@ func TestProcessOutputPaginationCursors(t *testing.T) {
 }
 
 const (
-	maxOutputBytesForTest = 50 * 1024
+	maxOutputBytesForTest = 20 * 1024 // §3.4：单流上限 20 KB
 	markerBudgetForTest   = 256
-	maxOutputLinesForTest = 1000
+	maxOutputLinesForTest = 300 // §3.4：默认行数上限 300
+	maxTailLinesForTest   = 1000
 )
 
 // TestProcessOutputCursorIsNotLenStdout 是本单要求的「实测差异」：
@@ -673,7 +695,7 @@ func TestProcessOutputSchemaAndDescription(t *testing.T) {
 	}
 
 	desc := tools.ProcessOutputSchema.Description
-	for _, want := range []string{"tail", "stdout_offset", "stderr_offset", "tail_lines", "include_output", "50 KB", "len(stdout)"} {
+	for _, want := range []string{"tail", "stdout_offset", "stderr_offset", "tail_lines", "include_output", "20 KB", "len(stdout)", "has_more", "pending_bytes"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("process_output description must mention %q", want)
 		}
@@ -734,19 +756,35 @@ func TestProcessOutput_LosslessUTF8PaginationDoesNotMarkTruncated(t *testing.T) 
 		t.Fatalf("expected multi-page split, got p1.StdoutOffset=%d total=%d", p1.StdoutOffset, waitRes.StdoutOffset)
 	}
 
-	// Page 2 from p1.StdoutOffset: finishes cleanly with Truncated=false.
-	p2, err := callProcessOutput(t, session, map[string]interface{}{
-		"process_id":    pid,
-		"block":         false,
-		"stdout_offset": p1.StdoutOffset,
-	})
-	if err != nil {
-		t.Fatal(err)
+	// 后续页：逐页翻完（20 KB 预算下 60 KB 流需要 3 页以上），
+	// 全程 Truncated=false，最后 has_more=false 且游标 == committed。
+	offset := p1.StdoutOffset
+	pages := 1
+	for {
+		page, err := callProcessOutput(t, session, map[string]interface{}{
+			"process_id":    pid,
+			"block":         false,
+			"stdout_offset": offset,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages++
+		if page.StdoutOffset <= offset {
+			t.Fatalf("page %d: cursor did not advance (%d -> %d)", pages, offset, page.StdoutOffset)
+		}
+		if page.Truncated {
+			t.Errorf("page %d: lossless pagination must keep Truncated=false", pages)
+		}
+		offset = page.StdoutOffset
+		if !page.HasMore {
+			break
+		}
+		if pages > 12 {
+			t.Fatalf("pagination did not terminate after %d pages (offset=%d)", pages, offset)
+		}
 	}
-	if p2.Truncated {
-		t.Errorf("lossless UTF-8 pagination page 2 should have Truncated=false, got true")
-	}
-	if p2.StdoutOffset != waitRes.StdoutOffset {
-		t.Errorf("p2.StdoutOffset = %d, want %d", p2.StdoutOffset, waitRes.StdoutOffset)
+	if offset != waitRes.StdoutOffset {
+		t.Errorf("final cursor = %d, want %d", offset, waitRes.StdoutOffset)
 	}
 }

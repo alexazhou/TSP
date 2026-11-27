@@ -119,7 +119,7 @@ Send a JSON request to the program (newline required):
 | `edit` | Precision string edit | `file_path`, `old_string`, `new_string` | **Safe replacement**, ensures unique match before applying. |
 | `grep_search` | High-speed code search | `pattern`, `dir_path`, `fixed_strings` | Supports Regex/Literal, result truncation for context safety. |
 | `glob` | File path matching | `pattern`, `path` | Fast lookup using glob patterns (e.g., `src/**/*.go`). |
-| `execute_bash` | Execute system command | `command`, `task_timeout` | **Output truncation** (50KB/1000 lines), background task support. |
+| `execute_bash` | Execute system command | `command`, `task_timeout` | **Output truncation** (20KB/300 lines, true head + tail kept), background task support. |
 
 ---
 

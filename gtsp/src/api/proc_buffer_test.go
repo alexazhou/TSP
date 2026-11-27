@@ -1,11 +1,5 @@
 package api
 
-// White-box tests for the Phase-1 contiguous ring ProcBuffer.
-//
-// 这里是「分页等价性」的最底层判据：ReadFrom 从 0 连续翻页到 totalBytes，
-// 各页按序拼接必须与原始字节流逐字节相等（未溢出），或等于原始流的尾部（溢出）。
-// 样本刻意包含多字节 UTF-8、>50 KB 超长单行、以及恰好 512 KB 的容量边界。
-
 import (
 	"bytes"
 	"fmt"
@@ -14,339 +8,560 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
-// buildStream 造一段可复现的字节流：ASCII 行 + 多字节 UTF-8 + 超长单行。
-func buildStream(seed int64, size int, longLine bool) []byte {
-	r := rand.New(rand.NewSource(seed))
-	var sb bytes.Buffer
-	for sb.Len() < size {
-		switch {
-		case longLine && sb.Len() == size/3:
-			// 一条 >50 KB 的超长单行（不带换行）
-			sb.WriteString(strings.Repeat("超", 20000)) // 60000 B
-			sb.WriteString("\n")
-		case r.Intn(3) == 0:
-			sb.WriteString(fmt.Sprintf("行 %d 中文内容 μῆνιν\n", sb.Len()))
+// 本文件覆盖 Layer 3（ProcBuffer）的三件事：
+//
+//  1. 真头写透镜像的生命周期：前 headMax 字节内实时写透，越过 headMax 后永久冻结；
+//  2. 未换行尾巴（pending）与 Flush 幂等：offset 模式只读已定稿区间；
+//  3. 与「完整历史 + 终端语义」参考模型的差分：ring 内容、ReadTail、ReadHeadTail、
+//     ReadFrom、Stats 全部按模型逐字节比对（含被淘汰区覆写、微环回绕、UTF-8 截断）。
+
+// procTerminalModel 是 ProcBuffer 的独立参考模型：
+//   - buf 保留**完整历史** A[0..Len())（真实实现只留尾部 maxBytes）；
+//   - lineStart/cursor 逐字节推演终端语义（\r 回行首覆写、\n 追加定稿）；
+//   - head 是 [0, headMax) 的写透镜像，按与实现相同的归一化顺序更新。
+//
+// 它与实现走完全不同的数据结构（完整切片 vs 环形下标），所以逐字节相等是有效判据。
+type procTerminalModel struct {
+	buf       []byte
+	maxBytes  int
+	headMax   int
+	lineStart int64
+	cursor    int64
+	head      []byte
+}
+
+func (m *procTerminalModel) start() int64 {
+	if s := int64(len(m.buf)) - int64(m.maxBytes); s > 0 {
+		return s
+	}
+	return 0
+}
+
+func (m *procTerminalModel) committed() int64 {
+	if start := m.start(); m.lineStart < start {
+		return start
+	}
+	return m.lineStart
+}
+
+func (m *procTerminalModel) writeAt(offset int64, p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	if start := m.start(); offset < start {
+		skip := start - offset
+		if skip > int64(len(p)) {
+			skip = int64(len(p))
+		}
+		offset += skip
+		p = p[skip:]
+		if len(p) == 0 {
+			return
+		}
+	}
+	if offset < int64(m.headMax) {
+		n := len(p)
+		if rem := m.headMax - int(offset); n > rem {
+			n = rem
+		}
+		end := int(offset) + n
+		if len(m.head) < end {
+			m.head = append(m.head, make([]byte, end-len(m.head))...)
+		}
+		copy(m.head[int(offset):end], p[:n])
+	}
+	if int64(len(m.buf)) < offset+int64(len(p)) {
+		m.buf = append(m.buf, make([]byte, int(offset)+len(p)-len(m.buf))...)
+	}
+	copy(m.buf[int(offset):], p)
+}
+
+func (m *procTerminalModel) write(p []byte) {
+	for i := 0; i < len(p); {
+		switch p[i] {
+		case '\r':
+			// 与 CRLineWriter 同规则：行首若已滑出窗口，光标只能退到窗口起点，
+			// 否则整段覆写都会落在已淘汰区而被丢弃。
+			m.cursor = m.lineStart
+			if start := m.start(); m.cursor < start {
+				m.cursor = start
+			}
+			i++
+		case '\n':
+			m.writeAt(int64(len(m.buf)), []byte{'\n'})
+			m.lineStart = int64(len(m.buf))
+			m.cursor = m.lineStart
+			i++
 		default:
-			sb.WriteString(fmt.Sprintf("ascii line %d\n", sb.Len()))
+			j := i
+			for j < len(p) && p[j] != '\r' && p[j] != '\n' {
+				j++
+			}
+			m.writeAt(m.cursor, p[i:j])
+			m.cursor += int64(j - i)
+			i = j
 		}
 	}
-	return sb.Bytes()[:size]
 }
 
-// writeInChunks 按随机块长写入，逼出 wrap 路径与跨块边界。
-func writeInChunks(t *testing.T, b *ProcBuffer, stream []byte, seed int64, maxChunk int) {
+func (m *procTerminalModel) flush() {
+	m.lineStart = int64(len(m.buf))
+	m.cursor = m.lineStart
+}
+
+// check 把实现的所有读接口与模型逐字节比对。
+func (m *procTerminalModel) check(t *testing.T, step int, b *ProcBuffer, tailMax int) {
 	t.Helper()
-	r := rand.New(rand.NewSource(seed))
-	for off := 0; off < len(stream); {
-		n := 1 + r.Intn(maxChunk)
-		if off+n > len(stream) {
-			n = len(stream) - off
+	total := int64(len(m.buf))
+	start := m.start()
+	committed := m.committed()
+	ctx := fmt.Sprintf("step %d (total=%d start=%d committed=%d)", step, total, start, committed)
+
+	st := b.Stats()
+	if st.TotalBytes != total || st.StartOffset != start || st.CommittedBytes != committed ||
+		st.PendingBytes != total-committed || st.Overflow != (start > 0) {
+		t.Fatalf("%s: Stats = %+v, want {Committed:%d Total:%d Start:%d Pending:%d Overflow:%v}",
+			ctx, st, committed, total, start, total-committed, start > 0)
+	}
+
+	if got, want := b.String(), string(m.buf[start:]); got != want {
+		t.Fatalf("%s: String = %q, want %q", ctx, got, want)
+	}
+
+	// ReadTail
+	tail := b.ReadTail(tailMax)
+	wantFrom := total - int64(tailMax)
+	if wantFrom < start {
+		wantFrom = start
+	}
+	if tailMax <= 0 || total == 0 {
+		wantFrom = total
+	}
+	if got, want := string(tail.Data), string(m.buf[wantFrom:]); got != want {
+		t.Fatalf("%s: ReadTail(%d) = %q, want %q", ctx, tailMax, got, want)
+	}
+	if tail.BeforeBytes != wantFrom || tail.TotalBytes != total || tail.Overflow != (start > 0) {
+		t.Fatalf("%s: ReadTail(%d) meta = {before:%d total:%d overflow:%v}, want {before:%d total:%d overflow:%v}",
+			ctx, tailMax, tail.BeforeBytes, tail.TotalBytes, tail.Overflow, wantFrom, total, start > 0)
+	}
+
+	// ReadHeadTail
+	headCap := m.headMax
+	ht := b.ReadHeadTail(m.headMax, tailMax)
+	if !ht.Overflow && total <= int64(headCap+tailMax) {
+		if ht.Split {
+			t.Fatalf("%s: ReadHeadTail must not split when the whole stream fits", ctx)
 		}
-		written, err := b.Write(stream[off : off+n])
-		if err != nil {
-			t.Fatalf("Write failed: %v", err)
+		if got, want := string(ht.Full), string(m.buf[:total]); got != want {
+			t.Fatalf("%s: ReadHeadTail full = %q, want %q", ctx, got, want)
 		}
-		if written != n {
-			t.Fatalf("Write must always report the full length: got %d, want %d", written, n)
+	} else {
+		if !ht.Split {
+			t.Fatalf("%s: ReadHeadTail must split (overflow=%v total=%d headCap=%d tailMax=%d)",
+				ctx, ht.Overflow, total, headCap, tailMax)
 		}
-		off += n
+		hn := len(m.head)
+		if hn > headCap {
+			hn = headCap
+		}
+		if got, want := string(ht.Head), string(m.head[:hn]); got != want {
+			t.Fatalf("%s: ReadHeadTail head = %q, want %q", ctx, got, want)
+		}
+		if got, want := string(ht.Tail), string(m.buf[wantFrom:]); got != want {
+			t.Fatalf("%s: ReadHeadTail tail = %q, want %q", ctx, got, want)
+		}
+	}
+	if ht.TotalBytes != total || ht.StartOffset != start || ht.Overflow != (start > 0) {
+		t.Fatalf("%s: ReadHeadTail meta = {total:%d start:%d overflow:%v}, want {total:%d start:%d overflow:%v}",
+			ctx, ht.TotalBytes, ht.StartOffset, ht.Overflow, total, start, start > 0)
+	}
+
+	// ReadFrom 在若干偏移与窗口下都必须与模型一致。
+	for _, off := range []int64{-3, 0, total / 3, total - 1, total, total + 7} {
+		for _, window := range []int{0, 1, 5, 37} {
+			res := b.ReadFrom(off, window)
+			wantOff := off
+			if wantOff < 0 {
+				wantOff = 0
+			}
+			expired := wantOff < start && wantOff < committed
+			wantNext := wantOff
+			var wantData []byte
+			var evicted int64
+			if expired {
+				evicted = start - wantOff
+				wantNext = start
+				to := start + int64(window)
+				if to > committed {
+					to = committed
+				}
+				if window > 0 && to > start {
+					wantData = m.buf[start:to]
+				}
+			} else if wantOff < committed {
+				to := wantOff + int64(window)
+				if to > committed {
+					to = committed
+				}
+				if window > 0 && to > wantOff {
+					wantData = m.buf[wantOff:to]
+				}
+			}
+			if got, want := string(res.Data), string(wantData); got != want {
+				t.Fatalf("%s: ReadFrom(%d,%d).Data = %q, want %q", ctx, off, window, got, want)
+			}
+			if res.NextBaseOffset != wantNext || res.OffsetExpired != expired || res.EvictedBytes != evicted ||
+				res.TotalBytes != total || res.CommittedBytes != committed || res.PendingBytes != total-committed {
+				t.Fatalf("%s: ReadFrom(%d,%d) = {next:%d expired:%v evicted:%d total:%d committed:%d pending:%d}, "+
+					"want {next:%d expired:%v evicted:%d total:%d committed:%d pending:%d}",
+					ctx, off, window, res.NextBaseOffset, res.OffsetExpired, res.EvictedBytes,
+					res.TotalBytes, res.CommittedBytes, res.PendingBytes,
+					wantNext, expired, evicted, total, committed, total-committed)
+			}
+		}
 	}
 }
 
-// TestReadFromPaginationEquivalence 是承重判据：连续翻页拼接 == 原始流。
-func TestReadFromPaginationEquivalence(t *testing.T) {
-	stream512K := buildStream(7, 512*1024, false)
-
-	cases := []struct {
-		name    string
-		maxB    int
-		stream  []byte
-		window  int
-		maxChnk int
-	}{
-		{"utf8_small_buffer_wraps", 4096, buildStream(11, 40000, true), 700, 900},
-		{"utf8_default_buffer_no_wrap", 0, buildStream(12, 200000, true), 4096, 8192},
-		{"exactly_512k_boundary", 0, stream512K, 33333, 65536},
-		{"just_over_512k_wraps", 0, buildStream(13, 512*1024+12345, false), 4096, 8192},
-		{"single_line_1MB", 0, bytes.Repeat([]byte("x"), 1024*1024), 4096, 16384},
-		{"tiny_window_still_progresses", 8192, buildStream(14, 30000, false), 1, 512},
+// randSegment 生成一段可含 \r、\n、多字节 UTF-8 的随机字节流。
+//
+// 末尾按随机长度截断，因此**会切断 UTF-8 字符**——这正是真实管道的行为，
+// 也用来证明 ProcBuffer 不含任何 UTF-8 逻辑。
+func randSegment(rnd *rand.Rand) []byte {
+	words := []string{"alpha", "β", "中文", "10%", "\r", "\n", "line\r\n", "x", "千年"}
+	n := 1 + rnd.Intn(120)
+	out := make([]byte, 0, n+8)
+	for len(out) < n {
+		out = append(out, words[rnd.Intn(len(words))]...)
 	}
+	return out[:n]
+}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			b := &ProcBuffer{MaxBytes: tc.maxB}
-			writeInChunks(t, b, tc.stream, 99, tc.maxChnk)
-
-			stats := b.Stats()
-			if stats.TotalBytes != int64(len(tc.stream)) {
-				t.Fatalf("TotalBytes = %d, want %d", stats.TotalBytes, len(tc.stream))
-			}
-
-			var collected []byte
-			offset := int64(0)
-			pages := 0
-			for offset < stats.TotalBytes {
-				res := b.ReadFrom(offset, tc.window)
-				if res.TotalBytes != stats.TotalBytes {
-					t.Fatalf("page %d: TotalBytes = %d, want %d", pages, res.TotalBytes, stats.TotalBytes)
-				}
-				if res.NextBaseOffset < offset {
-					t.Fatalf("page %d: cursor moved backwards %d -> %d", pages, offset, res.NextBaseOffset)
-				}
-				if len(res.Data) == 0 {
-					t.Fatalf("page %d: empty page at offset %d of %d (no forward progress)", pages, offset, stats.TotalBytes)
-				}
-				collected = append(collected, res.Data...)
-				offset = res.NextBaseOffset + int64(len(res.Data))
-				pages++
-				if pages > 2000000 {
-					t.Fatalf("pagination did not terminate")
-				}
-			}
-
-			if offset != stats.TotalBytes {
-				t.Fatalf("final cursor = %d, want totalBytes = %d", offset, stats.TotalBytes)
-			}
-			if !utf8.Valid(collected) {
-				t.Errorf("concatenated pages are not valid UTF-8")
-			}
-
-			if !stats.Overflow {
-				if !bytes.Equal(collected, tc.stream) {
-					t.Fatalf("non-overflow concatenation differs from the source stream (got %d B, want %d B)",
-						len(collected), len(tc.stream))
-				}
-			} else {
-				tail := stats.StartOffset
-				// 首个窗口起点可能被对齐到下一个字符边界，因此允许再多跳 <=3 字节。
-				if tail < stats.TotalBytes && tail+4 <= stats.TotalBytes {
-					// 找到 collected 在原始流中的起点：它必须落在 [StartOffset, StartOffset+3]
-					idx := bytes.Index(tc.stream[tail:], collected)
-					if idx < 0 || idx > 3 {
-						t.Fatalf("overflow concatenation is not a tail of the source stream (StartOffset=%d, idx=%d)", tail, idx)
+// TestProcBufferDifferentialAgainstModel 是小环 / 微头 / 长流的随机差分。
+//
+// 维度：maxBytes ∈ {8, 64, 512}（强制回绕）× headMax ∈ {4, 16, 64}（强制真头冻结）
+// × 60 步随机段；每步比对 Stats / String / ReadTail / ReadHeadTail / ReadFrom。
+func TestProcBufferDifferentialAgainstModel(t *testing.T) {
+	for _, maxBytes := range []int{8, 64, 512} {
+		for _, headMax := range []int{4, 16, 64} {
+			for seed := int64(1); seed <= 3; seed++ {
+				rnd := rand.New(rand.NewSource(seed*1000 + int64(maxBytes) + int64(headMax)))
+				b := &ProcBuffer{MaxBytes: maxBytes, HeadMaxBytes: headMax}
+				m := &procTerminalModel{maxBytes: maxBytes, headMax: headMax}
+				for step := 0; step < 60; step++ {
+					seg := randSegment(rnd)
+					n, err := b.Write(seg)
+					if err != nil || n != len(seg) {
+						t.Fatalf("Write = (%d,%v), want (%d,nil)", n, err, len(seg))
 					}
-				}
-				if len(collected) != int(stats.TotalBytes-tail) && len(collected) > int(stats.TotalBytes-tail) {
-					t.Fatalf("overflow concatenation longer than retained range: %d > %d", len(collected), stats.TotalBytes-tail)
-				}
-			}
-		})
-	}
-}
-
-// TestWriteKeepsNewestBytesAndNeverOverAllocates 钉住「写满丢新数据」这条原缺陷。
-func TestWriteKeepsNewestBytesAndNeverOverAllocates(t *testing.T) {
-	b := &ProcBuffer{MaxBytes: 64}
-
-	if n, err := b.Write([]byte("OLDEST")); err != nil || n != 6 {
-		t.Fatalf("Write = (%d, %v), want (6, nil)", n, err)
-	}
-	writeInChunks(t, b, bytes.Repeat([]byte("a"), 100), 5, 17)
-	if n, _ := b.Write([]byte("NEWEST")); n != 6 {
-		t.Fatalf("Write must report the full length, got %d", n)
-	}
-
-	got := b.String()
-	if len(got) != 64 {
-		t.Fatalf("retained length = %d, want 64", len(got))
-	}
-	if !strings.HasSuffix(got, "NEWEST") {
-		t.Errorf("the newest bytes must be retained, tail = %q", got[len(got)-16:])
-	}
-	if strings.Contains(got, "OLDEST") {
-		t.Errorf("the oldest bytes must be evicted")
-	}
-	if !b.Truncated() {
-		t.Errorf("Truncated() must be true after eviction")
-	}
-	if cap(b.buf) > 64 {
-		t.Errorf("buffer over-allocated: cap = %d, MaxBytes = 64", cap(b.buf))
-	}
-}
-
-// TestWriteSingleOversizedChunk 单次写超过容量的块：只保留最后 maxBytes，不按 len(p) 分配。
-func TestWriteSingleOversizedChunk(t *testing.T) {
-	b := &ProcBuffer{MaxBytes: 32}
-	payload := append(bytes.Repeat([]byte("x"), 1000), []byte("TAIL")...)
-
-	n, err := b.Write(payload)
-	if err != nil || n != len(payload) {
-		t.Fatalf("Write = (%d, %v), want (%d, nil)", n, err, len(payload))
-	}
-	got := b.String()
-	if len(got) != 32 {
-		t.Fatalf("retained length = %d, want 32", len(got))
-	}
-	if !strings.HasSuffix(got, "TAIL") {
-		t.Errorf("oversized write must keep the newest bytes, got tail %q", got)
-	}
-	if cap(b.buf) > 32 {
-		t.Errorf("oversized write over-allocated: cap = %d", cap(b.buf))
-	}
-	if b.Stats().TotalBytes != int64(len(payload)) {
-		t.Errorf("TotalBytes = %d, want %d", b.Stats().TotalBytes, len(payload))
-	}
-}
-
-// TestRingWrapTableDriven 用表驱动方式逐一验证物理 wrap 后的逻辑顺序。
-func TestRingWrapTableDriven(t *testing.T) {
-	cases := []struct {
-		name     string
-		maxB     int
-		writes   []string
-		wantKeep string
-	}{
-		{"no_wrap_yet", 16, []string{"abc", "def"}, "abcdef"},
-		{"exact_fill", 6, []string{"abc", "def"}, "abcdef"},
-		{"wrap_by_one", 6, []string{"abcdef", "g"}, "bcdefg"},
-		{"wrap_multiple", 6, []string{"abcdefghij"}, "efghij"},
-		{"wrap_across_two_writes", 5, []string{"abc", "de", "fgh"}, "defgh"},
-		{"wrap_with_big_then_small", 4, []string{"abcdefgh", "ij", "k"}, "hijk"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			b := &ProcBuffer{MaxBytes: tc.maxB}
-			for _, w := range tc.writes {
-				if _, err := b.Write([]byte(w)); err != nil {
-					t.Fatalf("Write(%q) failed: %v", w, err)
+					m.write(seg)
+					m.check(t, step, b, 1+rnd.Intn(70))
 				}
 			}
-			if got := b.String(); got != tc.wantKeep {
-				t.Errorf("retained = %q, want %q", got, tc.wantKeep)
-			}
-			stats := b.Stats()
-			total := 0
-			for _, w := range tc.writes {
-				total += len(w)
-			}
-			if stats.TotalBytes != int64(total) {
-				t.Errorf("TotalBytes = %d, want %d", stats.TotalBytes, total)
-			}
-			if wantOverflow := total > tc.maxB; stats.Overflow != wantOverflow {
-				t.Errorf("Overflow = %v, want %v", stats.Overflow, wantOverflow)
-			}
-		})
+		}
 	}
 }
 
-// TestReadFromUTF8Alignment 起点落在 rune 中间时必须跳到下一个字符边界并计入 skippedBytes。
-func TestReadFromUTF8Alignment(t *testing.T) {
-	b := &ProcBuffer{MaxBytes: 64}
-	stream := []byte("a中b") // '中' = E4 B8 AD
+// TestProcBufferHeadWriteThroughAndFreeze 钉住 §3.3 的真头生命周期契约：
+// 前 headMax 字节内的 \r 覆写实时写透（运行中 Head 就是最新一帧），
+// 一旦 lineStart 越过 headMax，head 永久冻结且不再被任何 \r 改动。
+func TestProcBufferHeadWriteThroughAndFreeze(t *testing.T) {
+	b := &ProcBuffer{MaxBytes: 4096, HeadMaxBytes: 8}
+
+	if _, err := b.Write([]byte("abcdefgh")); err != nil {
+		t.Fatal(err)
+	}
+	snap := b.ReadHeadTail(8, 8)
+	if snap.Split {
+		t.Fatalf("8-byte stream must not split, got %+v", snap)
+	}
+	if string(snap.Full) != "abcdefgh" {
+		t.Fatalf("initial head = %q, want %q", snap.Full, "abcdefgh")
+	}
+
+	// \r 回到行首覆写：head 必须实时反映新帧（进度条场景）。
+	if _, err := b.Write([]byte("\rXY")); err != nil {
+		t.Fatal(err)
+	}
+	snap = b.ReadHeadTail(8, 8)
+	if string(snap.Full) != "XYcdefgh" {
+		t.Fatalf("head after \\r overwrite = %q, want %q", snap.Full, "XYcdefgh")
+	}
+
+	// cursor 仍在 [0, headMax) 内，覆写继续更新 head。
+	if _, err := b.Write([]byte("0123")); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b.head); got != "XY0123gh" {
+		t.Fatalf("head while cursor < headMax = %q, want %q", got, "XY0123gh")
+	}
+
+	// \n 把 lineStart 推到 12 >= headMax：head 从此冻结。
+	if _, err := b.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
+	frozen := string(b.head)
+	if frozen != "XY0123gh" {
+		t.Fatalf("head at freeze point = %q, want %q", frozen, "XY01efgh")
+	}
+	if _, err := b.Write([]byte("ZZZ\rQWERTY\r\nmore")); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b.head); got != frozen {
+		t.Fatalf("head must stay frozen after lineStart >= headMax: %q, want %q", got, frozen)
+	}
+
+	// 冻结的 head 必须仍是流的真开头（MaxBytes=4096，至今没有淘汰）。
+	if st := b.Stats(); st.StartOffset != 0 {
+		t.Fatalf("test invariant broken: StartOffset = %d, want 0", st.StartOffset)
+	}
+	if !bytes.HasPrefix([]byte(b.String()), []byte(frozen)) {
+		t.Fatalf("head %q is not a prefix of the retained stream %q", frozen, b.String())
+	}
+}
+
+// TestProcBufferTrueHeadSurvivesEviction 钉住真头与"尾环窗口开头"不是一回事：
+// 溢出后 Head 必须仍是流的第 0 字节起，而不是当前保留区间（StartOffset）的开头。
+func TestProcBufferTrueHeadSurvivesEviction(t *testing.T) {
+	b := &ProcBuffer{MaxBytes: 16, HeadMaxBytes: 8}
+	stream := []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 	if _, err := b.Write(stream); err != nil {
 		t.Fatal(err)
 	}
-
-	res := b.ReadFrom(2, 16) // 2 是 '中' 的第二个字节（continuation）
-	if res.SkippedBytes != 2 {
-		t.Errorf("SkippedBytes = %d, want 2", res.SkippedBytes)
+	st := b.Stats()
+	if st.StartOffset == 0 {
+		t.Fatalf("test invariant: expected eviction, stats = %+v", st)
 	}
-	if res.NextBaseOffset != 4 {
-		t.Errorf("NextBaseOffset = %d, want 4", res.NextBaseOffset)
+	snap := b.ReadHeadTail(8, 8)
+	if !snap.Split {
+		t.Fatalf("expected a split snapshot, got %+v", snap)
 	}
-	if string(res.Data) != "b" {
-		t.Errorf("Data = %q, want %q", res.Data, "b")
+	if got, want := string(snap.Head), "01234567"; got != want {
+		t.Fatalf("true head = %q, want %q (must come from byte 0, not from StartOffset %d)",
+			got, want, st.StartOffset)
 	}
-	if !utf8.Valid(res.Data) {
-		t.Errorf("window must start on a rune boundary")
+	if got, want := string(snap.Tail), string(stream[len(stream)-8:]); got != want {
+		t.Fatalf("tail = %q, want %q", got, want)
 	}
 }
 
-// TestReadFromOffsetBoundaries 过期跳转 / 越界原样回显。
-func TestReadFromOffsetBoundaries(t *testing.T) {
+// TestProcBufferPendingTailAndFlush 钉住未换行尾巴的可见性规则：
+// offset 模式只读已定稿区间；Flush 把尾巴定稿且完全幂等（不双计）。
+func TestProcBufferPendingTailAndFlush(t *testing.T) {
+	b := &ProcBuffer{MaxBytes: 1024}
+
+	if _, err := b.Write([]byte("progress 10%")); err != nil {
+		t.Fatal(err)
+	}
+	st := b.Stats()
+	if st.TotalBytes != 12 || st.CommittedBytes != 0 || st.PendingBytes != 12 {
+		t.Fatalf("pending stats = %+v, want {Committed:0 Total:12 Pending:12}", st)
+	}
+	if res := b.ReadFrom(0, 100); len(res.Data) != 0 || res.NextBaseOffset != 0 {
+		t.Fatalf("offset mode must not read the pending tail: %+v", res)
+	}
+	// Tail 模式仍能看到未定稿的进度帧。
+	if got := string(b.ReadTail(100).Data); got != "progress 10%" {
+		t.Fatalf("ReadTail = %q, want %q", got, "progress 10%")
+	}
+
+	// \r 覆写同一行：总长度不变（不追加），仍是 pending。
+	if _, err := b.Write([]byte("\rprogress 50%")); err != nil {
+		t.Fatal(err)
+	}
+	if st := b.Stats(); st.TotalBytes != 12 || st.CommittedBytes != 0 {
+		t.Fatalf("after \\r overwrite stats = %+v, want total 12 (12-byte frame) / committed 0", st)
+	}
+	if got := string(b.ReadTail(100).Data); got != "progress 50%" {
+		t.Fatalf("ReadTail after overwrite = %q, want %q", got, "progress 50%")
+	}
+
+	// \n 定稿：committed 追平 total。
+	if _, err := b.Write([]byte("\ndone")); err != nil {
+		t.Fatal(err)
+	}
+	st = b.Stats()
+	if st.TotalBytes != 17 || st.CommittedBytes != 13 || st.PendingBytes != 4 {
+		t.Fatalf("after newline stats = %+v, want {Committed:13 Total:17 Pending:4}", st)
+	}
+	res := b.ReadFrom(0, 100)
+	if got, want := string(res.Data), "progress 50%\n"; got != want {
+		t.Fatalf("ReadFrom after newline = %q, want %q", got, want)
+	}
+
+	// Flush：pending 定稿，重复调用不得双计。
+	b.Flush()
+	if st := b.Stats(); st.CommittedBytes != 17 || st.PendingBytes != 0 {
+		t.Fatalf("after Flush stats = %+v, want committed 17 / pending 0", st)
+	}
+	b.Flush()
+	b.Flush()
+	if st := b.Stats(); st.CommittedBytes != 17 || st.PendingBytes != 0 {
+		t.Fatalf("Flush must be idempotent, stats = %+v", st)
+	}
+	if got, want := string(b.ReadFrom(0, 100).Data), "progress 50%\ndone"; got != want {
+		t.Fatalf("ReadFrom after Flush = %q, want %q", got, want)
+	}
+}
+
+// TestProcBufferSingleLineLongerThanRing 覆盖单行超长（lineStart 滑出环外）：
+// Committed 由 max(lineStart, Start()) 决定，不会指到已不存在的字节上。
+func TestProcBufferSingleLineLongerThanRing(t *testing.T) {
+	b := &ProcBuffer{MaxBytes: 16, HeadMaxBytes: 8}
+	stream := []byte(strings.Repeat("ab", 40)) // 80 B，单行无换行
+	if _, err := b.Write(stream); err != nil {
+		t.Fatal(err)
+	}
+	st := b.Stats()
+	if st.StartOffset != 64 || st.TotalBytes != 80 {
+		t.Fatalf("stats = %+v, want start 64 / total 80", st)
+	}
+	if st.CommittedBytes != 64 {
+		t.Fatalf("Committed must be clamped to Start(): got %d, want 64", st.CommittedBytes)
+	}
+	// \r 只能回到 Start()，不会退到已经被淘汰的行首。
+	if _, err := b.Write([]byte("\rZZ")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b.String()), "ZZ"+strings.Repeat("ab", 7); got != want {
+		t.Fatalf("after clamped \\r: %q, want %q", got, want)
+	}
+}
+
+// TestProcBufferLargeChunkedWriteMatchesSingleWrite 钉住 64 KB 分块持锁不改语义。
+func TestProcBufferLargeChunkedWriteMatchesSingleWrite(t *testing.T) {
+	var whole bytes.Buffer
+	for i := 0; i < 6000; i++ {
+		fmt.Fprintf(&whole, "line %d progress %3d%%\rline %d done\n", i, i%100, i)
+	}
+	stream := whole.Bytes()
+	if len(stream) <= writeLockChunkBytes {
+		t.Fatalf("test stream too small to cross the %d-byte chunk boundary: %d", writeLockChunkBytes, len(stream))
+	}
+
+	b := &ProcBuffer{}
+	if n, err := b.Write(stream); err != nil || n != len(stream) {
+		t.Fatalf("Write = (%d,%v), want (%d,nil)", n, err, len(stream))
+	}
+
+	m := &procTerminalModel{maxBytes: DefaultProcRingBytes, headMax: DefaultHeadBytes}
+	m.write(stream)
+	// 分块边界必须与"一次性写入"完全等价：终端语义没有跨块状态。
+	if got, want := b.String(), string(m.buf[m.start():]); got != want {
+		t.Fatalf("chunked write diverged from the reference model (len %d vs %d)", len(got), len(want))
+	}
+	if st, want := b.Stats(), (BufferStats{
+		CommittedBytes: m.committed(),
+		TotalBytes:     int64(len(m.buf)),
+		StartOffset:    m.start(),
+		PendingBytes:   int64(len(m.buf)) - m.committed(),
+		Overflow:       m.start() > 0,
+	}); st != want {
+		t.Fatalf("Stats = %+v, want %+v", st, want)
+	}
+}
+
+// TestProcBufferNeverOverAllocates 钉住内存上界：ring cap <= MaxBytes，head cap <= HeadMaxBytes。
+func TestProcBufferNeverOverAllocates(t *testing.T) {
+	b := &ProcBuffer{MaxBytes: 64, HeadMaxBytes: 16}
+	chunk := bytes.Repeat([]byte("x\r\n"), 21)
+	for i := 0; i < 200; i++ {
+		if _, err := b.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+		if cap := b.ring.Cap(); cap > 64 {
+			t.Fatalf("ring cap = %d, want <= 64", cap)
+		}
+		if cap := cap(b.head); cap > 16 {
+			t.Fatalf("head cap = %d, want <= 16", cap)
+		}
+	}
+	// 每个 "x\r\n" 只追加 2 字节（x 与 \n），\r 只是回行首覆写。
+	if got, want := b.ring.Len(), int64(200*21*2); got != want {
+		t.Fatalf("Len = %d, want %d", got, want)
+	}
+}
+
+// TestProcBufferOversizedSingleWrite 单次写入超过整个窗口时只保留最后 MaxBytes 字节。
+func TestProcBufferOversizedSingleWrite(t *testing.T) {
 	b := &ProcBuffer{MaxBytes: 8}
-	if _, err := b.Write([]byte("0123456789AB")); err != nil { // 12 B into 8 B ring ⇒ start=4
+	payload := []byte("0123456789ABCDEF")
+	if n, err := b.Write(payload); err != nil || n != len(payload) {
+		t.Fatalf("Write = (%d,%v)", n, err)
+	}
+	if got, want := b.String(), string(payload[len(payload)-8:]); got != want {
+		t.Fatalf("String = %q, want %q", got, want)
+	}
+	if st := b.Stats(); st.StartOffset != 8 || st.TotalBytes != 16 {
+		t.Fatalf("stats = %+v, want start 8 / total 16", st)
+	}
+}
+
+// TestProcBufferOffsetBoundaries 覆盖 ReadFrom 的游标边界：不回退、过期上报、越界回显。
+func TestProcBufferOffsetBoundaries(t *testing.T) {
+	b := &ProcBuffer{MaxBytes: 16}
+	if _, err := b.Write([]byte("0123456789abcdef\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Write([]byte("XY")); err != nil { // 追加 2 B，淘汰 2 B
 		t.Fatal(err)
 	}
 
+	// 19 logical bytes with MaxBytes=16 => StartOffset=3, Committed=17.
+	if st := b.Stats(); st.StartOffset != 3 || st.CommittedBytes != 17 {
+		t.Fatalf("stats = %+v, want start 3 / committed 17", st)
+	}
 	expired := b.ReadFrom(1, 4)
-	if !expired.OffsetExpired {
-		t.Errorf("offset 1 must be reported as expired (startOffset = 4)")
+	if !expired.OffsetExpired || expired.EvictedBytes != 2 || expired.NextBaseOffset != 3 {
+		t.Fatalf("expired read = %+v, want evicted 2 / next 3", expired)
 	}
-	if expired.NextBaseOffset != 4 {
-		t.Errorf("expired read must start at StartOffset 4, got %d", expired.NextBaseOffset)
-	}
-	if expired.SkippedBytes != 3 {
-		t.Errorf("SkippedBytes = %d, want 3 (4-1)", expired.SkippedBytes)
-	}
-	if string(expired.Data) != "4567" {
-		t.Errorf("Data = %q, want %q", expired.Data, "4567")
+	if got := string(expired.Data); got != "3456" {
+		t.Fatalf("expired read data = %q, want %q", got, "3456")
 	}
 
 	beyond := b.ReadFrom(99, 4)
-	if beyond.OffsetExpired {
-		t.Errorf("offset beyond TotalBytes must not be reported as expired")
-	}
-	if beyond.NextBaseOffset != 99 {
-		t.Errorf("offset beyond TotalBytes must be echoed back, got %d", beyond.NextBaseOffset)
-	}
-	if beyond.Data != nil {
-		t.Errorf("offset beyond TotalBytes must return no data, got %q", beyond.Data)
+	if beyond.OffsetExpired || beyond.NextBaseOffset != 99 || beyond.Data != nil {
+		t.Fatalf("offset beyond committed must echo back: %+v", beyond)
 	}
 
-	exact := b.ReadFrom(b.Stats().TotalBytes, 4)
-	if exact.NextBaseOffset != b.Stats().TotalBytes || exact.Data != nil {
-		t.Errorf("offset == TotalBytes must be a no-op echo, got next=%d data=%q", exact.NextBaseOffset, exact.Data)
+	atCommit := b.ReadFrom(b.Stats().CommittedBytes, 4)
+	if atCommit.NextBaseOffset != 17 || atCommit.Data != nil {
+		t.Fatalf("offset == committed must be a no-op echo: %+v", atCommit)
 	}
 }
 
-// TestReadHeadTailAndReadTail 覆盖窗口读接口的边界与 UTF-8 安全性。
-func TestReadHeadTailAndReadTail(t *testing.T) {
+// TestProcBufferPageSizeIsExact 是有意变更的判据：新 ReadFrom 纯 bytes，
+// 单页长度恒等于 min(window, committed-offset)，不再有 UTF-8 对齐引入的 ±3 字节偏差。
+func TestProcBufferPageSizeIsExact(t *testing.T) {
 	b := &ProcBuffer{MaxBytes: 8192}
-	var sb strings.Builder
-	for i := 0; i < 200; i++ {
-		sb.WriteString(fmt.Sprintf("%03d 中文行\n", i))
-	}
-	stream := []byte(sb.String())
+	stream := []byte(strings.Repeat("中文行\n", 4000))
 	if _, err := b.Write(stream); err != nil {
 		t.Fatal(err)
 	}
-
-	full := b.ReadHeadTail(4096, 4096)
-	if full.Split {
-		t.Errorf("small stream should not split")
+	var off int64
+	pages := 0
+	for {
+		res := b.ReadFrom(off, 100)
+		if len(res.Data) == 0 {
+			break
+		}
+		want := res.CommittedBytes - res.NextBaseOffset
+		if want > 100 {
+			want = 100
+		}
+		if int64(len(res.Data)) != want {
+			t.Fatalf("page %d: len = %d, want exactly %d", pages, len(res.Data), want)
+		}
+		off = res.NextBaseOffset + int64(len(res.Data))
+		pages++
 	}
-	if !bytes.Equal(full.Full, stream) {
-		t.Errorf("Full must equal the retained stream")
-	}
-
-	split := b.ReadHeadTail(100, 200)
-	if !split.Split {
-		t.Fatalf("expected split for head=100 tail=200")
-	}
-	if len(split.Head) > 100 || len(split.Tail) > 200 {
-		t.Errorf("head/tail exceeded requested budgets: %d / %d", len(split.Head), len(split.Tail))
-	}
-	if !utf8.Valid(split.Head) || !utf8.Valid(split.Tail) {
-		t.Errorf("head/tail must not split UTF-8 characters")
-	}
-	if split.MiddleBytes <= 0 {
-		t.Errorf("MiddleBytes must be positive when split, got %d", split.MiddleBytes)
-	}
-	if !bytes.HasSuffix(split.Tail, []byte("中文行\n")) {
-		t.Errorf("tail must end on the stream tail, got %q", split.Tail)
-	}
-
-	tail := b.ReadTail(64)
-	if len(tail.Data) == 0 || len(tail.Data) > 64 {
-		t.Fatalf("ReadTail budget violated: %d bytes", len(tail.Data))
-	}
-	if !utf8.Valid(tail.Data) {
-		t.Errorf("tail window must be valid UTF-8")
-	}
-	if !bytes.HasSuffix(stream, tail.Data) {
-		t.Errorf("tail data must be a suffix of the stream")
-	}
-	if tail.BeforeBytes != int64(len(stream)-len(tail.Data)) {
-		t.Errorf("BeforeBytes = %d, want %d", tail.BeforeBytes, len(stream)-len(tail.Data))
+	if pages == 0 {
+		t.Fatal("no pages were read")
 	}
 }
 
-// TestProcBufferConcurrentReadWrite 供 `go test -race` 抓数据竞争。
+// TestProcBufferConcurrentReadWrite 在 -race 下覆盖写者与四个读者并发。
 func TestProcBufferConcurrentReadWrite(t *testing.T) {
 	b := &ProcBuffer{}
 	var wg sync.WaitGroup
@@ -355,11 +570,14 @@ func TestProcBufferConcurrentReadWrite(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		chunk := bytes.Repeat([]byte("并发写入 concurrency "), 64)
+		chunk := bytes.Repeat([]byte("并发写入 concurrency \n"), 64)
 		for i := 0; i < 2000; i++ {
 			if _, err := b.Write(chunk); err != nil {
 				t.Errorf("Write failed: %v", err)
 				return
+			}
+			if i%97 == 0 {
+				b.Flush()
 			}
 		}
 		close(stop)
@@ -456,208 +674,4 @@ func NewBPForTest(session string) *BackgroundProcess {
 		Stdout:    &ProcBuffer{},
 		Stderr:    &ProcBuffer{},
 	}
-}
-
-// TestReadFromPageSizeDeviationAtMostThreeBytes 钉住「页大小不是精确值」这条契约：
-// 为避免跨页切断 rune，ReadFrom 在页边界做终点对齐，因此单页返回可能比
-// maxReadBytes 多或少至多 UTFMax-1 = 3 字节。**任何按 len(page) == window 写判据
-// 的代码都是错的** —— 这个上界本身就是契约的一部分。
-func TestReadFromPageSizeDeviationAtMostThreeBytes(t *testing.T) {
-	b := &ProcBuffer{MaxBytes: 8192}
-	// 纯多字节流、没有换行：每个窗口边界都会落在 rune 中间。
-	stream := []byte(strings.Repeat("中文行", 4000)) // 9 B * 4000
-	if _, err := b.Write(stream); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, window := range []int{1, 2, 3, 4, 7, 10, 100, 1024} {
-		total := b.Stats().TotalBytes
-		offset := int64(0)
-		// 统计实际发生偏差的页数：若一页都没偏差，本用例就是空判据。
-		deviatedPages := 0
-		for offset < total {
-			res := b.ReadFrom(offset, window)
-			if len(res.Data) == 0 {
-				t.Fatalf("window=%d: empty page at %d", window, offset)
-			}
-			last := res.NextBaseOffset+int64(len(res.Data)) >= total
-			deviation := len(res.Data) - window
-			if deviation < 0 {
-				deviation = -deviation
-			}
-			if deviation > 0 {
-				deviatedPages++
-			}
-			if !last && deviation > utf8.UTFMax-1 {
-				t.Fatalf("window=%d offset=%d: page returned %d bytes, deviation %d > %d",
-					window, offset, len(res.Data), deviation, utf8.UTFMax-1)
-			}
-			if !utf8.Valid(res.Data) {
-				t.Fatalf("window=%d offset=%d: page is not valid UTF-8", window, offset)
-			}
-			offset = res.NextBaseOffset + int64(len(res.Data))
-		}
-		// 这些窗口都非 3 的倍数，必然在某个 rune 中间切过，必须观察到偏差。
-		if window != 3 && deviatedPages == 0 {
-			t.Fatalf("window=%d: no page deviated from the window size; the contract is not exercised", window)
-		}
-	}
-}
-
-// TestReadHeadTailOverflowEvictedBytesASCII verifies that EvictedBytes includes
-// the full overwritten ring prefix (not just rune-alignment bytes) on ASCII data.
-func TestReadHeadTailOverflowEvictedBytesASCII(t *testing.T) {
-	b := &ProcBuffer{MaxBytes: 64}
-	if _, err := b.Write([]byte(strings.Repeat("x", 200))); err != nil {
-		t.Fatal(err)
-	}
-
-	fast := b.ReadHeadTail(100, 100)
-	if !fast.Overflow || fast.Split {
-		t.Fatalf("expected Overflow=true, Split=false; got %+v", fast)
-	}
-	if fast.EvictedBytes != 136 {
-		t.Fatalf("fast path EvictedBytes = %d, want 136", fast.EvictedBytes)
-	}
-
-	split := b.ReadHeadTail(20, 20)
-	if !split.Overflow || !split.Split {
-		t.Fatalf("expected Overflow=true, Split=true; got %+v", split)
-	}
-	if split.EvictedBytes != 136 {
-		t.Fatalf("split path EvictedBytes = %d, want 136", split.EvictedBytes)
-	}
-}
-
-// --------------------------------------------------------------------------- //
-// 流起点不做 UTF-8 对齐（B22 / #265）
-//
-// `alignCeilLocked` 只在「从流中间切进去」时才有意义；offset == 0 是流起点，
-// 天然是字符边界。流的首字节可以合法地是 0x80-0xBF（二进制输出、GBK 日志、
-// 写者只写了半个 rune），此时旧实现会把它当成「某个不存在字符的后半截」跳过，
-// 造成 1-3 字节永久丢失，并被误报成 "bytes evicted by buffer"。
-// --------------------------------------------------------------------------- //
-
-// invalidHead 是「首字节为 continuation byte」的样本：0xB8 0xAD 不是合法 UTF-8 开头。
-var invalidHead = []byte{0xB8, 0xAD}
-
-// TestReadHeadTailKeepsInvalidUTF8Head 覆盖 Head+Tail 的两条路径：
-// 未溢出（快路径 Full）与未溢出但需分片（Split）。两者都不许丢首字节。
-func TestReadHeadTailKeepsInvalidUTF8Head(t *testing.T) {
-	// 快路径：整段都装得下。
-	b := &ProcBuffer{}
-	whole := append(append([]byte{}, invalidHead...), []byte("abcdef\n")...)
-	if _, err := b.Write(whole); err != nil {
-		t.Fatal(err)
-	}
-	snap := b.ReadHeadTail(maxHeadTailProbe, maxHeadTailProbe)
-	if snap.Overflow || snap.Split {
-		t.Fatalf("expected Overflow=false, Split=false; got %+v", snap)
-	}
-	if snap.EvictedBytes != 0 {
-		t.Fatalf("head bytes must not be treated as evicted: EvictedBytes = %d, want 0", snap.EvictedBytes)
-	}
-	if !bytes.HasPrefix(snap.Full, invalidHead) {
-		t.Fatalf("stream head lost: Full starts with % x, want prefix % x", firstBytes(snap.Full, 4), invalidHead)
-	}
-
-	// 分片路径：总长超过 headMax+tailMax，但 buffer 未溢出。
-	b2 := &ProcBuffer{}
-	long := append(append([]byte{}, invalidHead...), bytes.Repeat([]byte("x"), 200)...)
-	if _, err := b2.Write(long); err != nil {
-		t.Fatal(err)
-	}
-	split := b2.ReadHeadTail(20, 20)
-	if split.Overflow || !split.Split {
-		t.Fatalf("expected Overflow=false, Split=true; got %+v", split)
-	}
-	if split.EvictedBytes != 0 {
-		t.Fatalf("head bytes must not be treated as evicted: EvictedBytes = %d, want 0", split.EvictedBytes)
-	}
-	if !bytes.HasPrefix(split.Head, invalidHead) {
-		t.Fatalf("split path lost the stream head: Head starts with % x, want prefix % x", firstBytes(split.Head, 4), invalidHead)
-	}
-}
-
-// TestReadFromZeroOffsetDoesNotSkipInvalidHead 覆盖 prefix 分页第一页。
-func TestReadFromZeroOffsetDoesNotSkipInvalidHead(t *testing.T) {
-	b := &ProcBuffer{}
-	if _, err := b.Write(append(append([]byte{}, invalidHead...), []byte("abcdef")...)); err != nil {
-		t.Fatal(err)
-	}
-	res := b.ReadFrom(0, 4)
-	if res.SkippedBytes != 0 {
-		t.Fatalf("offset 0 must not skip anything, SkippedBytes = %d, want 0", res.SkippedBytes)
-	}
-	if res.NextBaseOffset != 0 {
-		t.Fatalf("NextBaseOffset = %d, want 0", res.NextBaseOffset)
-	}
-	if !bytes.HasPrefix(res.Data, invalidHead) {
-		t.Fatalf("page 1 lost the stream head: Data starts with % x, want prefix % x", firstBytes(res.Data, 4), invalidHead)
-	}
-}
-
-// TestReadTailKeepsInvalidUTF8Head 覆盖 tail 模式（整段装得下时 BeforeBytes 必须为 0）。
-func TestReadTailKeepsInvalidUTF8Head(t *testing.T) {
-	b := &ProcBuffer{}
-	whole := append(append([]byte{}, invalidHead...), []byte("abc")...)
-	if _, err := b.Write(whole); err != nil {
-		t.Fatal(err)
-	}
-	snap := b.ReadTail(1024)
-	if snap.BeforeBytes != 0 {
-		t.Fatalf("BeforeBytes = %d, want 0 (head must not be skipped)", snap.BeforeBytes)
-	}
-	if !bytes.Equal(snap.Data, whole) {
-		t.Fatalf("ReadTail returned % x, want % x", snap.Data, whole)
-	}
-}
-
-// TestAlignmentStillAppliesMidStream 反向确认：没有把 offset>0 的对齐一起砍掉。
-// 缺了它，上面的修复可能变成「对齐功能被删光」也照样绿。
-func TestAlignmentStillAppliesMidStream(t *testing.T) {
-	// "中" = E4 B8 AD；ReadFrom(2) 落在该字符的第 2 个 continuation 字节上。
-	b := &ProcBuffer{}
-	if _, err := b.Write([]byte("a中b")); err != nil {
-		t.Fatal(err)
-	}
-	res := b.ReadFrom(2, 16)
-	if res.SkippedBytes != 2 {
-		t.Fatalf("mid-stream offset must still align: SkippedBytes = %d, want 2", res.SkippedBytes)
-	}
-	if !utf8.Valid(res.Data) {
-		t.Fatalf("aligned window must be valid UTF-8, got % x", res.Data)
-	}
-	if string(res.Data) != "b" {
-		t.Fatalf("aligned window = %q, want %q", res.Data, "b")
-	}
-
-	// ReadHeadTail 在真覆写（start > 0）且覆写点落字符中间时仍要对齐。
-	// MaxBytes=4、写 "中中"（6 B）⇒ start=2 落在第 1 个「中」的末字节上。
-	w := &ProcBuffer{MaxBytes: 4}
-	if _, err := w.Write([]byte("中中")); err != nil {
-		t.Fatal(err)
-	}
-	snap := w.ReadHeadTail(maxHeadTailProbe, maxHeadTailProbe)
-	if !snap.Overflow {
-		t.Fatalf("expected Overflow=true, got %+v", snap)
-	}
-	if snap.EvictedBytes != 3 {
-		// 2 字节被环缓冲覆写 + 1 字节对齐跳过。
-		t.Fatalf("EvictedBytes = %d, want 3 (= ring start 2 + 1 byte alignment)", snap.EvictedBytes)
-	}
-	if !utf8.Valid(snap.Full) {
-		t.Fatalf("retained window must be valid UTF-8, got % x", snap.Full)
-	}
-}
-
-// maxHeadTailProbe 让「整段都装得下」在默认 ring 下成立。
-const maxHeadTailProbe = 1 << 20
-
-// firstBytes returns the first n bytes of b, for failure messages.
-func firstBytes(b []byte, n int) []byte {
-	if len(b) < n {
-		return b
-	}
-	return b[:n]
 }

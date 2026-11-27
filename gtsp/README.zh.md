@@ -68,7 +68,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o gtsp-linux-am
 | `edit` | 手术刀式精准编辑 | `file_path`, `old_string`, `new_string` | **安全替换**，应用前校验唯一性。 |
 | `grep_search` | 高性能代码搜索 | `pattern`, `dir_path`, `fixed_strings` | 支持正则/字面量，结果截断保护上下文。 |
 | `glob` | 路径模式匹配 | `pattern`, `path` | 使用 Glob 语法快速定位文件。 |
-| `execute_bash` | 执行系统命令 | `command`, `task_timeout` | **输出截断保护** (50KB/1000行)，支持后台运行。 |
+| `execute_bash` | 执行系统命令 | `command`, `task_timeout` | **输出截断保护** (20KB/300行，真头+真尾都保留)，支持后台运行。 |
 
 ---
 

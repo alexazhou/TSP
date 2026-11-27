@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 |---|---|
 | [`process-output-optimization.md`](./design/process-output-optimization.md) | 工具输出截断与 `process_output` 增量读取方案（Phase 1 已实现：512 KB ring + Head+Tail + 增量游标） |
+| [`process-output-buffer-redesign.md`](./design/process-output-buffer-redesign.md) | 进程输出缓存与截断简化重构方案 v2（架构定稿待实施：四层正交架构 `RingBuffer` 一维逻辑数组 + `CRLineWriter` 行内 `\r` 光标 + `ProcBuffer` 4 KB 写透真头 + `OutputRenderer` 20 KB/300 行纯渲染） |
 | [`child-process-reclamation.md`](./design/child-process-reclamation.md) | 子进程回收机制（进程组、handover、残留上报、reaper） |
 | [`windows-busybox-integration.md`](./design/windows-busybox-integration.md) | Windows 平台集成 busybox 与子进程自动退出（v0.4.19 已发布；Job Object 未实施、作为后备方案保留） |
 | [`e2e-testing-design.md`](./design/e2e-testing-design.md) | 端到端测试设计（含临时目录/文件清理约定） |

@@ -188,7 +188,7 @@ func TestGlobHandler_RelativeToPathArgument(t *testing.T) {
 	})
 
 	t.Run("path 省略时相对工作目录", func(t *testing.T) {
-		t.Chdir(tmpDir)
+		chdirTemp(t, tmpDir)
 		matches := call(t, tools.GlobParams{Pattern: "*.go"})
 		if len(matches) != 1 || matches[0] != "root.go" {
 			t.Fatalf("expected [root.go] relative to cwd, got %v", matches)

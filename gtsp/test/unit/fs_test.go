@@ -869,7 +869,7 @@ func TestGrepSearch_RelativeToPathArgument(t *testing.T) {
 	})
 
 	t.Run("path 省略时相对工作目录", func(t *testing.T) {
-		t.Chdir(tmpDir)
+		chdirTemp(t, tmpDir)
 		matches := call(t, tools.GrepSearchParams{Pattern: "NEEDLE_REL_1", FixedStrings: true})
 		if len(matches) != 2 {
 			t.Fatalf("expected 2 matches, got %v", matches)

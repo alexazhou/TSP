@@ -48,8 +48,9 @@ var ProcessOutputSchema = api.ToolDefinition{
 		"- tail_lines: at most the last N lines (max 1000) of both streams; do not combine tail_lines with *_offset (mutually exclusive)\n" +
 		"- include_output:false skips the output entirely (zero-copy) and just advances the cursors - ideal for wait loops\n" +
 		"- block:true (default) waits for the process (and any surviving descendants) to finish, up to timeout ms; timeout > 60000 is clamped to 60000, timeout <= 0 returns immediately\n" +
-		"- Output is bounded by the buffer (true first 4 KB + last 512 KB per stream) and by a 300 lines / 20 KB per-call truncation limit; markers such as '... (N bytes omitted) ...' or '... (N bytes omitted; M bytes evicted by buffer) ...' are inserted where text was dropped\n" +
-		"- Lossless pagination is not truncation: with an explicit *_offset, truncated is only set when bytes were lost (offset already evicted); has_more tells you a next page exists\n" +
+		"- Buffer retention per stream: the first 4 KB is kept verbatim plus a 512 KB sliding window of the newest bytes; anything between them is evicted and unreachable. Each call is additionally capped at 300 lines / 20 KB, with markers such as '... (N bytes omitted) ...' or '... (N bytes omitted; M bytes evicted by buffer) ...' where text was dropped\n" +
+		"- The retained first 4 KB is reachable only through a head+tail view (execute_bash results); explicit *_offset pagination reads the sliding window alone, so once a stream has evicted bytes, an offset below the window start reports *_offset_expired and the page resumes at the window start\n" +
+		"- Flag semantics: truncated is stream-level - true whenever some bytes of that stream became unreachable (clipped page or buffer overflow), NOT a verdict on the offset you passed; *_offset_expired says that specific offset was lost, has_more says a next page exists. Walking a stream that never overflowed page by page leaves truncated false\n" +
 		"- Never infer the next cursor from len(stdout): use the returned stdout_offset/stderr_offset (they account for dropped markers and rune alignment)\n" +
 		"- If an explicit *_offset page comes back empty while *_pending_bytes > 0, the stream has unterminated output (prompt / progress bar); read the default tail mode to see it now\n" +
 		"- running is true while the main process lives OR surviving descendants exist; exit_code is null in both those cases\n" +
@@ -129,7 +130,7 @@ type streamRead struct {
 //
 //	tail_lines set   -> tail mode with N lines
 //	offset set       -> prefix mode from offset
-//	neither          -> default tail mode (1000 lines)
+//	neither          -> default tail mode (300 lines)
 func readStream(buf *api.ProcBuffer, offset *int64, tailLines int, hasTail bool) streamRead {
 	if offset != nil && !hasTail {
 		pg := renderPrefix(buf, *offset)

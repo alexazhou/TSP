@@ -77,6 +77,11 @@ Notes:
 
 - The diff text is **always LF**; CRLF line endings are stripped in the diff only (the file on disk is
   untouched). Applying such a patch reproduces the *LF view* of the new content.
+- **The trailing newline is part of a line's identity.** A text that ends with `\n` and the same text
+  at end-of-file without `\n` are different lines, so a change that only adds/removes the final
+  newline yields a real hunk whose last line appears as a `-`/`+` pair (exactly what `git diff`
+  does). Context lines are always byte-identical on both sides, so `\ No newline at end of file`
+  never follows a context line.
 - Generating the diff never affects the edit itself: if it cannot be produced, the tool still returns
   `status: "success"` and simply omits `diff` (with `diff_omitted` explaining why).
 

@@ -143,3 +143,37 @@ func TestMiddleOps_AbortFallsBackToBlockReplace(t *testing.T) {
 		t.Fatalf("编辑距离 6 > 上限 1，应熔断返回 ok=false")
 	}
 }
+
+// TestCmpLinesTagsTermination 锁死行身份的换行态语义：
+// 只有「该侧末行」受 finalNewline 影响，且比较键是单射（stripLineTag 可无损还原）。
+func TestCmpLinesTagsTermination(t *testing.T) {
+	withNL := cmpLines([]string{"a", "b"}, true)
+	noNL := cmpLines([]string{"a", "b"}, false)
+
+	if withNL[0] != noNL[0] {
+		t.Fatalf("非末行不应受 finalNewline 影响: %q vs %q", withNL[0], noNL[0])
+	}
+	if withNL[1] == noNL[1] {
+		t.Fatalf(`末行换行态不同必须产生不同身份，实际都是 %q`, withNL[1])
+	}
+	for _, pair := range [][2]any{
+		{withNL, []string{"a", "b"}},
+		{noNL, []string{"a", "b"}},
+	} {
+		tagged := pair[0].([]string)
+		want := pair[1].([]string)
+		for i := range tagged {
+			if got := stripLineTag(tagged[i]); got != want[i] {
+				t.Fatalf("stripLineTag(%q)=%q want=%q", tagged[i], got, want[i])
+			}
+		}
+	}
+
+	// 空侧没有行，也就没有标记。
+	if got := cmpLines(nil, false); got != nil {
+		t.Fatalf("空侧应返回 nil，实际 %v", got)
+	}
+	if got := stripLineTag(""); got != "" {
+		t.Fatalf("stripLineTag(\"\")=%q", got)
+	}
+}

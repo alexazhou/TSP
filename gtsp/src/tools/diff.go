@@ -135,6 +135,43 @@ func splitDiffLines(s string) (lines []string, finalNewline bool) {
 	return lines, finalNewline
 }
 
+// 行身份标记（见 cmpLines）：同一行文本「后面有 \n」与「是文件末尾且无 \n」
+// 是**两个不同的行**——unified diff 的 context 行要求两侧字节完全相同，
+// 若把这两种形态当成同一行，就会产出「context 行 + \ No newline 标记」这种
+// git 不接受的组合（`git apply` rc=1），或纯换行态变化产出空 diff。
+const (
+	lineTagTerminated   = "\x00" // 该行以 \n 结束
+	lineTagUnterminated = "\x01" // 该侧末行且无结尾换行
+)
+
+// cmpLines 给每行加上「换行态」标记，作为 diff 算法的比较键。
+//
+// 映射 (text, terminated) -> tag+text 是单射（首字节区分换行态，其余就是原文），
+// 所以既不会误判相等，也不会与含这些字节的原文混淆。输出 diff 前用
+// stripLineTag 去掉这一字节。
+func cmpLines(lines []string, finalNewline bool) []string {
+	if len(lines) == 0 {
+		return nil
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		if !finalNewline && i == len(lines)-1 {
+			out[i] = lineTagUnterminated + l
+		} else {
+			out[i] = lineTagTerminated + l
+		}
+	}
+	return out
+}
+
+// stripLineTag 去掉 cmpLines 加的首字节标记。
+func stripLineTag(s string) string {
+	if len(s) == 0 {
+		return s
+	}
+	return s[1:]
+}
+
 // unifiedDiff 生成 unified diff 文本 + 全量摘要 + 是否被截断。
 //
 // isExisting=false 表示新建文件（oldText 必为空）→ `--- /dev/null`。
@@ -142,7 +179,12 @@ func unifiedDiff(path, oldText, newText string, isExisting bool) (string, DiffSt
 	oldLines, oldFinalNL := splitDiffLines(oldText)
 	newLines, newFinalNL := splitDiffLines(newText)
 
-	ops := diffLines(oldLines, newLines)
+	// 比较键带上「末行是否带换行」：否则 "a\nb\n" → "a\nb" 这类纯换行态变化
+	// 会被判成「无变化」。
+	ops := diffLines(cmpLines(oldLines, oldFinalNL), cmpLines(newLines, newFinalNL))
+	for i := range ops {
+		ops[i].text = stripLineTag(ops[i].text)
+	}
 
 	stats := DiffStats{ContextLines: diffContextLines}
 	for _, op := range ops {
@@ -332,6 +374,10 @@ func groupHunks(ops []diffOp, context, mergeGap int) []hunk {
 }
 
 // diffLines 产生 old→new 的行级编辑动作序列。
+//
+// 入参是**行身份**（见 cmpLines：文本 + 换行态标记），比较与相等判断都在身份上做，
+// 所以「同一文本在旧侧有结尾换行、在新侧是 EOF」会被正确判为变更（`-`/`+` 对）。
+// 调用方负责用 stripLineTag 去掉标记；本函数不关心标记的存在。
 //
 // 快路径：先剥掉公共前/后缀（`edit` 的单次替换在中段只剩寥寥几行），
 // 中段再走 Myers；中段编辑距离超 maxDiffEditDist 时退化为「中段整块替换」。

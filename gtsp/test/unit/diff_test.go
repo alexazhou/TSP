@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"encoding/json"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -402,4 +403,249 @@ func TestBuildFileExtend_ContextIsThreeLines(t *testing.T) {
 	if ctx != 6 {
 		t.Fatalf("上下文字面行数=%d want=6\n%s", ctx, ext.Diff)
 	}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 末行「换行态」必须算作行身份的一部分
+//
+// 反例来源（gtsp 测试 2026-11-29 验收打回）：同一行文本「后面有 \n」与
+// 「是文件末尾且无 \n」若被当成同一行，就会产出
+//   ① 「context 行 + \ No newline 标记」这种 git 拒收的组合（apply rc=1）；
+//   ② 纯换行态变化被判成「无变化」，diff 只有 ---/+++ 两行、hunks=0（apply rc=128）。
+// 下面 C1–C4 就是当时给出的四个复现形状，全部要求「apply 后与 after 逐字节相同」。
+// ─────────────────────────────────────────────────────────────────────────────
+
+func TestBuildFileExtend_TrailingNewlineIdentity(t *testing.T) {
+	type tc struct {
+		name          string
+		before        *string
+		after         string
+		wantHunks     int
+		wantAdded     int
+		wantRemoved   int
+		wantEOLMarker bool // 期望出现 `\ No newline at end of file`
+	}
+	cases := []tc{
+		{
+			// C1：旧侧末行无换行，新侧只剩首行（首行在两侧的换行态不同）
+			name:      "C1 旧侧末行无换行 + 截断到首行",
+			before:    strp("alpha\ndelta\ngamma\nalpha\n中文行"),
+			after:     "alpha",
+			wantHunks: 1, wantAdded: 1, wantRemoved: 5, wantEOLMarker: true,
+		},
+		{
+			// C2：只删掉结尾换行
+			name:      "C2 仅去掉结尾换行",
+			before:    strp("a\nb\n"),
+			after:     "a\nb",
+			wantHunks: 1, wantAdded: 1, wantRemoved: 1, wantEOLMarker: true,
+		},
+		{
+			// C3：只加上结尾换行
+			name:      "C3 仅补上结尾换行",
+			before:    strp("a\nb"),
+			after:     "a\nb\n",
+			wantHunks: 1, wantAdded: 1, wantRemoved: 1, wantEOLMarker: true,
+		},
+		{
+			// C4：删掉末行，旧末行无换行、新末行无换行
+			name:      "C4 删掉末行（两侧都无结尾换行）",
+			before:    strp("l1\nl2\nl3"),
+			after:     "l1\nl2",
+			wantHunks: 1, wantAdded: 1, wantRemoved: 2, wantEOLMarker: true,
+		},
+		{
+			name:      "空文件 → 单行无结尾换行",
+			before:    strp(""),
+			after:     "x",
+			wantHunks: 1, wantAdded: 1, wantRemoved: 0, wantEOLMarker: true,
+		},
+		{
+			name:      "空文件 → 单行带结尾换行（不应有标记）",
+			before:    strp(""),
+			after:     "x\n",
+			wantHunks: 1, wantAdded: 1, wantRemoved: 0,
+		},
+		{
+			name:      "单行文件仅换行态变化",
+			before:    strp("only"),
+			after:     "only\n",
+			wantHunks: 1, wantAdded: 1, wantRemoved: 1, wantEOLMarker: true,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ext := tools.BuildFileExtend("f.txt", c.before, c.after, false)
+			if ext == nil {
+				t.Fatalf("内容有变化却返回 nil（纯换行态变化被漏判）before=%q after=%q", *c.before, c.after)
+			}
+			if ext.Omitted != "" {
+				t.Fatalf("不应 omit，实际 %q", ext.Omitted)
+			}
+			if ext.Diff == "" || ext.Stats == nil {
+				t.Fatalf("diff/stats 缺失: %+v", ext)
+			}
+			if ext.Stats.Hunks != c.wantHunks {
+				t.Errorf("hunks=%d want=%d\n%s", ext.Stats.Hunks, c.wantHunks, ext.Diff)
+			}
+			if ext.Stats.Added != c.wantAdded || ext.Stats.Removed != c.wantRemoved {
+				t.Errorf("stats=%d/%d want=%d/%d\n%s",
+					ext.Stats.Added, ext.Stats.Removed, c.wantAdded, c.wantRemoved, ext.Diff)
+			}
+			// context 行两侧必须字节一致 ⇒ 紧跟在「空格开头」行后的
+			// `\ No newline` 标记都是非法组合（git 会拒收）。
+			lines := strings.Split(ext.Diff, "\n")
+			for i := 0; i+1 < len(lines); i++ {
+				if strings.HasPrefix(lines[i], " ") && strings.HasPrefix(lines[i+1], "\\ No newline") {
+					t.Fatalf("context 行后出现 \\ No newline 标记（git 不接受）:\n%s", ext.Diff)
+				}
+			}
+			hasMarker := strings.Contains(ext.Diff, "\\ No newline at end of file")
+			if hasMarker != c.wantEOLMarker {
+				t.Errorf("\\ No newline 标记=%v want=%v\n%s", hasMarker, c.wantEOLMarker, ext.Diff)
+			}
+			applyDiffJudge(t, c.before, ext.Diff, c.after, false)
+		})
+	}
+}
+
+// TestBuildFileExtend_RandomRoundTrip 随机往返属性测试：
+// 随机行内容、随机增删改、**随机末行换行态**，判据固定为
+// 「`git apply` 后与 after 逐字节相同」——这是唯一能覆盖「换行态 × 结构」组合空间的判据。
+//
+// 固定随机种子，失败可复现。
+func TestBuildFileExtend_RandomRoundTrip(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("环境无 git，跳过外部应用判据")
+	}
+	dir := t.TempDir()
+	initCmd := exec.Command("git", "init", "-q")
+	initCmd.Dir = dir
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		t.Skipf("git init 失败，跳过: %v %s", err, out)
+	}
+
+	rng := rand.New(rand.NewSource(402))
+	alphabet := []string{"a", "b", "c", "d", "e", "中文", "x y", "  ind"}
+
+	genLines := func() []string {
+		n := rng.Intn(7)
+		out := make([]string, n)
+		for i := range out {
+			out[i] = alphabet[rng.Intn(len(alphabet))]
+		}
+		return out
+	}
+	render := func(lines []string, finalNL bool) string {
+		if len(lines) == 0 {
+			return ""
+		}
+		s := strings.Join(lines, "\n")
+		if finalNL {
+			s += "\n"
+		}
+		return s
+	}
+	mutate := func(src []string) []string {
+		out := append([]string(nil), src...)
+		for k := rng.Intn(3); k >= 0; k-- {
+			switch rng.Intn(3) {
+			case 0: // 删
+				if len(out) > 0 {
+					i := rng.Intn(len(out))
+					out = append(out[:i], out[i+1:]...)
+				}
+			case 1: // 增
+				i := rng.Intn(len(out) + 1)
+				out = append(out[:i], append([]string{alphabet[rng.Intn(len(alphabet))]}, out[i:]...)...)
+			case 2: // 改
+				if len(out) > 0 {
+					out[rng.Intn(len(out))] = alphabet[rng.Intn(len(alphabet))]
+				}
+			}
+		}
+		return out
+	}
+	totalLines := func(s string) int {
+		if s == "" {
+			return 0
+		}
+		n := strings.Count(s, "\n")
+		if !strings.HasSuffix(s, "\n") {
+			n++
+		}
+		return n
+	}
+
+	const rounds = 300
+	onlyNL := 0
+	same := 0
+	for i := 0; i < rounds; i++ {
+		var beforeLines, afterLines []string
+		if i%5 == 4 { // 20% 两侧独立随机（差异更大）
+			beforeLines, afterLines = genLines(), genLines()
+		} else {
+			beforeLines = genLines()
+			afterLines = mutate(beforeLines)
+		}
+		beforeNL, afterNL := rng.Intn(2) == 0, rng.Intn(2) == 0
+		// 每 10 轮注入 2 例「内容完全相同、只有末行换行态不同」——
+		// 这正是打回时漏判、会产出空 diff 的形状，必须专门覆盖。
+		if i%10 == 3 {
+			afterLines, beforeNL, afterNL = beforeLines, true, false
+		} else if i%10 == 5 {
+			afterLines, beforeNL, afterNL = beforeLines, false, true
+		}
+		before := render(beforeLines, beforeNL)
+		after := render(afterLines, afterNL)
+		if before == after {
+			same++
+			continue
+		}
+		if strings.TrimSuffix(before, "\n") == strings.TrimSuffix(after, "\n") {
+			onlyNL++
+		}
+
+		ext := tools.BuildFileExtend("f.txt", &before, after, false)
+		if ext == nil {
+			t.Fatalf("case %d: 内容有变化却返回 nil\nbefore=%q\nafter=%q", i, before, after)
+		}
+		if ext.Diff == "" || ext.Stats == nil {
+			t.Fatalf("case %d: diff/stats 缺失（纯换行态变化？）\nbefore=%q\nafter=%q\n%+v", i, before, after, ext)
+		}
+		if ext.Stats.Hunks < 1 {
+			t.Fatalf("case %d: hunks=%d\nbefore=%q\nafter=%q\n%s", i, ext.Stats.Hunks, before, after, ext.Diff)
+		}
+		if d := ext.Stats.Added - ext.Stats.Removed; d != totalLines(after)-totalLines(before) {
+			t.Fatalf("case %d: added-removed=%d 与行数差 %d 不符\nbefore=%q\nafter=%q\n%s",
+				i, d, totalLines(after)-totalLines(before), before, after, ext.Diff)
+		}
+
+		// 外部判据：写 before → apply → 逐字节比对 after
+		target := filepath.Join(dir, "f.txt")
+		if err := os.WriteFile(target, []byte(before), 0644); err != nil {
+			t.Fatalf("case %d: 写 before 失败: %v", i, err)
+		}
+		patch := filepath.Join(dir, "p.diff")
+		if err := os.WriteFile(patch, []byte(ext.Diff), 0644); err != nil {
+			t.Fatalf("case %d: 写 patch 失败: %v", i, err)
+		}
+		applyCmd := exec.Command("git", "apply", "-p1", "--whitespace=nowarn", patch)
+		applyCmd.Dir = dir
+		if out, err := applyCmd.CombinedOutput(); err != nil {
+			t.Fatalf("case %d: git apply 失败: %v\n输出: %s\nbefore=%q\nafter=%q\n--- diff ---\n%s",
+				i, err, out, before, after, ext.Diff)
+		}
+		got, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatalf("case %d: 读结果失败: %v", i, err)
+		}
+		if string(got) != after {
+			t.Fatalf("case %d: apply 结果与 after 不一致\n got=%q\nwant=%q\nbefore=%q\n--- diff ---\n%s",
+				i, string(got), after, before, ext.Diff)
+		}
+	}
+	t.Logf("随机往返 %d 轮：全部 apply 后逐字节一致（其中仅换行态变化 %d 例，两侧内容相同跳过 %d 例）",
+		rounds, onlyNL, same)
 }

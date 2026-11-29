@@ -16,36 +16,99 @@ import (
 // strp 返回字符串指针（nil 表示"文件不存在"）。
 func strp(s string) *string { return &s }
 
-// applyDiffJudge 是**外部判据**：把生成的 unified diff 用 `git apply` 打到 before 上，
-// 结果必须与 after 逐字节相同。只要这条过，就说明格式是"标准可应用"的，
-// 而不是"看起来像 diff"。
+// newPatchRepo 建一个**确定性**的临时 git 仓，用于「把 patch 真应用一遍」的外部判据。
 //
-// 两处按设计做的适配（都不放松对 hunk 内容/行数/上下文的校验）：
-//   - 绝对路径：D5 要求与调用方向一致，所以 diff 头里是绝对路径、不带 a/ b/ 前缀；
-//     `git apply` 出于安全拒收绝对路径，这里把头部路径重写成 f.txt（-p0）后再应用。
-//   - CRLF：diff 文本按 D4 统一 LF，因此判据在"LF 视图"上验收：before 先归一，
-//     应用结果与 after 的 LF 视图比较。
-func applyDiffJudge(t *testing.T, before *string, diffText, wantAfter string, normalizeEOL bool) {
+// 关键：显式关掉 `core.autocrlf` / `core.eol` / `core.safecrlf`。
+// GitHub 的 windows runner 默认 `core.autocrlf=true`，此时 `git apply` 会把补丁里的
+// LF **转换成 CRLF 再写盘**（实测：LF 补丁 → 工作区 `a\r\nB\r\nc\r\n`），于是
+// 「apply 后与 after 逐字节相同」这条判据会因为**平台 EOL 策略**假红，而不是 diff 有问题。
+// 判据本身一个字都不放松：仍然是 git apply + 逐字节比较。
+func newPatchRepo(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("环境无 git，跳过外部应用判据")
 	}
-
 	dir := t.TempDir()
-	initCmd := exec.Command("git", "init", "-q")
-	initCmd.Dir = dir
-	if out, err := initCmd.CombinedOutput(); err != nil {
-		t.Skipf("git init 失败，跳过外部判据: %v %s", err, out)
+	runInit := func(args ...string) bool {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Skipf("git %v 失败，跳过外部判据: %v %s", args, err, out)
+		}
+		return true
 	}
+	runInit("init", "-q")
+	runInit("config", "core.autocrlf", "false")
+	runInit("config", "core.eol", "lf")
+	runInit("config", "core.safecrlf", "false")
+	return dir
+}
 
-	patchText := diffText
-	strip := "-p1"
-	if strings.HasPrefix(patchText, "--- /") && !strings.HasPrefix(patchText, "--- /dev/null") {
-		firstLine := strings.SplitN(patchText, "\n", 2)[0]
-		absPath := strings.TrimPrefix(firstLine, "--- ")
-		patchText = strings.ReplaceAll(patchText, absPath, "f.txt")
+// isAbsolutePatchPath 判断 diff 头里的路径是否为绝对路径。
+//
+// 三种形态都要认：POSIX `/x`、Windows 盘符 `C:\x` / `C:/x`、UNC `\\server\share`。
+// `git apply` 对任何绝对路径都拒收（POSIX 报 `invalid path`，Windows 盘符形态直接
+// 报 `unable to find filename in patch`），所以判据侧必须把它们改写成相对名。
+func isAbsolutePatchPath(p string) bool {
+	if p == "" || p == "/dev/null" {
+		return false
+	}
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return true
+	}
+	return len(p) >= 3 && p[1] == ':' &&
+		((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) &&
+		(p[2] == '\\' || p[2] == '/')
+}
+
+// rewriteAbsolutePatchHeads 把 diff 头（`--- …` / `+++ …`）里的绝对路径统一改写成
+// `f.txt`，并返回对应的 `-p` 参数。相对路径原样返回 `-p1`。
+func rewriteAbsolutePatchHeads(diffText string) (patchText string, strip string) {
+	patchText, strip = diffText, "-p1"
+	lines := strings.SplitN(patchText, "\n", 3)
+	if len(lines) < 2 {
+		return patchText, strip
+	}
+	rewritten := false
+	for i := 0; i < 2; i++ {
+		head := lines[i]
+		switch {
+		case strings.HasPrefix(head, "--- "):
+			head = strings.TrimPrefix(head, "--- ")
+		case strings.HasPrefix(head, "+++ "):
+			head = strings.TrimPrefix(head, "+++ ")
+		default:
+			return patchText, strip // 头两行不是 ---/+++，交给 git 自己报错
+		}
+		if !isAbsolutePatchPath(head) {
+			continue
+		}
+		patchText = strings.ReplaceAll(patchText, head, "f.txt")
+		rewritten = true
+	}
+	if rewritten {
 		strip = "-p0"
 	}
+	return patchText, strip
+}
+
+// applyDiffJudge 是**外部判据**：把生成的 unified diff 用 `git apply` 打到 before 上，
+// 结果必须与 after 逐字节相同。只要这条过，就说明格式是"标准可应用"的，
+// 而不是"看起来像 diff"。
+//
+// 三处按设计/平台做的适配（都不放松对 hunk 内容/行数/上下文的校验）：
+//   - 绝对路径：D5 要求与调用方向一致，所以 diff 头里是绝对路径、不带 a/ b/ 前缀；
+//     `git apply` 拒收绝对路径（含 Windows 盘符形态），这里把头部路径重写成 f.txt（-p0）后再应用。
+//   - CRLF：diff 文本按 D4 统一 LF，因此判据在"LF 视图"上验收：before 先归一，
+//     应用结果与 after 的 LF 视图比较。
+//   - 平台 EOL 策略：临时仓显式 `core.autocrlf=false`（见 newPatchRepo），
+//     否则 Windows 上 apply 会把 LF 转成 CRLF，判据会因环境而非 diff 假红。
+func applyDiffJudge(t *testing.T, before *string, diffText, wantAfter string, normalizeEOL bool) {
+	t.Helper()
+	dir := newPatchRepo(t)
+
+	patchText, strip := rewriteAbsolutePatchHeads(diffText)
 
 	target := filepath.Join(dir, "f.txt")
 	if before != nil {
@@ -517,15 +580,9 @@ func TestBuildFileExtend_TrailingNewlineIdentity(t *testing.T) {
 //
 // 固定随机种子，失败可复现。
 func TestBuildFileExtend_RandomRoundTrip(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("环境无 git，跳过外部应用判据")
-	}
-	dir := t.TempDir()
-	initCmd := exec.Command("git", "init", "-q")
-	initCmd.Dir = dir
-	if out, err := initCmd.CombinedOutput(); err != nil {
-		t.Skipf("git init 失败，跳过: %v %s", err, out)
-	}
+	// 与 applyDiffJudge 同一个确定性仓（关掉 core.autocrlf，否则 Windows 上
+	// apply 会把 LF 转 CRLF，逐字节判据会假红）。
+	dir := newPatchRepo(t)
 
 	rng := rand.New(rand.NewSource(402))
 	alphabet := []string{"a", "b", "c", "d", "e", "中文", "x y", "  ind"}
@@ -665,5 +722,125 @@ func TestToolDescriptionsMentionExtend(t *testing.T) {
 		if !strings.Contains(schema.Description, "strip") {
 			t.Errorf("%s 的 Description 未说明客户端会摘掉该字段（模型看不到）", schema.Name)
 		}
+	}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 判据自身的跨平台适配（守卫：不要把这两个适配删掉）
+//
+// CI 事故（run 46287969404，windows-amd64）：9 个子例「应用结果与 after 不一致」+
+// TestWriteFileHandler_ReturnsExtendDiff/覆盖已有文件 报
+// `error: unable to find filename in patch at …/p.diff:1`。
+// 根因有两层，都是**判据侧**而非 diff 实现：
+//   ① windows runner 默认 core.autocrlf=true ⇒ git apply 把 LF 补丁转 CRLF 写盘，
+//      逐字节比较必然不等（macOS 上把 GIT_CONFIG_GLOBAL 设 autocrlf=true 可原地复现）；
+//   ② diff 头里是 Windows 绝对路径（C:\…），git apply 解析不出文件名。
+// ─────────────────────────────────────────────────────────────────────────────
+
+func TestRewriteAbsolutePatchHeads(t *testing.T) {
+	const hunk = "@@ -1,2 +1,2 @@\n a\n-b\n+B\n"
+	cases := []struct {
+		name      string
+		diff      string
+		wantStrip string
+		wantNamed []string // 头部期望包含的片段
+		wantNot   []string
+	}{
+		{
+			name:      "相对路径不动",
+			diff:      "--- a/f.txt\n+++ b/f.txt\n" + hunk,
+			wantStrip: "-p1",
+			wantNamed: []string{"--- a/f.txt", "+++ b/f.txt"},
+		},
+		{
+			name:      "POSIX 绝对路径",
+			diff:      "--- /tmp/x/f.txt\n+++ /tmp/x/f.txt\n" + hunk,
+			wantStrip: "-p0",
+			wantNamed: []string{"--- f.txt", "+++ f.txt"},
+			wantNot:   []string{"/tmp/x/f.txt"},
+		},
+		{
+			// 事故 ② 的原样形状
+			name:      "Windows 反斜杠绝对路径",
+			diff:      `--- C:\Users\RUNNER~1\AppData\Local\Temp\X\f.txt` + "\n" + `+++ C:\Users\RUNNER~1\AppData\Local\Temp\X\f.txt` + "\n" + hunk,
+			wantStrip: "-p0",
+			wantNamed: []string{"--- f.txt", "+++ f.txt"},
+			wantNot:   []string{`C:\Users`},
+		},
+		{
+			name:      "Windows 正斜杠绝对路径",
+			diff:      "--- C:/Users/x/f.txt\n+++ C:/Users/x/f.txt\n" + hunk,
+			wantStrip: "-p0",
+			wantNamed: []string{"--- f.txt", "+++ f.txt"},
+			wantNot:   []string{"C:/Users"},
+		},
+		{
+			name:      "UNC 路径",
+			diff:      `--- \\server\share\f.txt` + "\n" + `+++ \\server\share\f.txt` + "\n" + hunk,
+			wantStrip: "-p0",
+			wantNamed: []string{"--- f.txt", "+++ f.txt"},
+			wantNot:   []string{`\\server`},
+		},
+		{
+			name:      "新建文件：旧侧 /dev/null 保留，新侧绝对路径改写",
+			diff:      "--- /dev/null\n+++ C:\\tmp\\f.txt\n" + hunk,
+			wantStrip: "-p0",
+			wantNamed: []string{"--- /dev/null", "+++ f.txt"},
+			wantNot:   []string{`C:\tmp`},
+		},
+		{
+			name:      "头两行不是 ---/+++：原样交给 git 报错",
+			diff:      "not a diff\nat all\n",
+			wantStrip: "-p1",
+			wantNamed: []string{"not a diff", "at all"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, strip := rewriteAbsolutePatchHeads(c.diff)
+			if strip != c.wantStrip {
+				t.Fatalf("strip=%q want=%q", strip, c.wantStrip)
+			}
+			for _, w := range c.wantNamed {
+				if !strings.Contains(got, w) {
+					t.Errorf("改写结果缺 %q:\n%s", w, got)
+				}
+			}
+			for _, w := range c.wantNot {
+				if strings.Contains(got, w) {
+					t.Errorf("改写结果残留 %q:\n%s", w, got)
+				}
+			}
+			// 行数不变（只换路径，不动结构）
+			if n1, n2 := strings.Count(c.diff, "\n"), strings.Count(got, "\n"); n1 != n2 {
+				t.Errorf("行数变了: %d -> %d", n1, n2)
+			}
+		})
+	}
+}
+
+// TestApplyJudgeHandlesWindowsAbsoluteHead 把「Windows 绝对路径头」这一形状端到端跑一遍：
+// 判据仍走真 `git apply` + 逐字节比较，因此这条在任何平台上都能守住事故 ②。
+func TestApplyJudgeHandlesWindowsAbsoluteHead(t *testing.T) {
+	before := "one\ntwo\n"
+	diff := "--- C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\X\\exist.txt\n" +
+		"+++ C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\X\\exist.txt\n" +
+		"@@ -1,2 +1,3 @@\n one\n-two\n+TWO\n+three\n"
+	applyDiffJudge(t, &before, diff, "one\nTWO\nthree\n", false)
+}
+
+// TestPatchRepoIgnoresHostAutocrlf 锁住「临时仓关掉 autocrlf」这一适配：
+// 即便宿主全局配置是 autocrlf=true，判据也必须拿到 LF 逐字节一致的结果。
+// （不做这一步，Windows CI 上 apply 会把 LF 转 CRLF 而假红。）
+func TestPatchRepoIgnoresHostAutocrlf(t *testing.T) {
+	dir := newPatchRepo(t)
+	cmd := exec.Command("git", "config", "--get", "core.autocrlf")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("读取 core.autocrlf 失败: %v %s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "false" {
+		t.Fatalf("临时仓 core.autocrlf=%q，应为 false", got)
 	}
 }

@@ -36,7 +36,11 @@ Use `write_file` to create a new file or replace a file's content in its entiret
     "type": "result",
     "result": {
         "file_path": "src/config.go",
-        "written": 42
+        "written": 42,
+        "__extend": {
+            "diff": "--- a/src/config.go\n+++ b/src/config.go\n@@ -1,3 +1,4 @@\n...",
+            "diff_stats": {"added": 2, "removed": 1, "hunks": 1, "context_lines": 3}
+        }
     }
 }
 ```
@@ -47,6 +51,7 @@ Use `write_file` to create a new file or replace a file's content in its entiret
 |---|---|---|
 | `file_path` | `string` | The input path as provided. |
 | `written` | `integer` | Number of bytes written. |
+| `__extend` | `object` | **Optional** extension payload with the change as a standard unified diff (new files use `--- /dev/null`). Same fields and limits as [`edit`](./edit.md#extend); omitted when the new content equals the old content or when the previous content cannot be read. |
 
 ## Implementation Details
 

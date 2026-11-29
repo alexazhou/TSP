@@ -42,7 +42,11 @@ The replacement is **exact** — `old_string` must match the file content charac
     "result": {
         "file_path": "src/main.go",
         "status": "success",
-        "message": "Successfully replaced 1 occurrence(s)"
+        "message": "Successfully replaced 1 occurrence(s)",
+        "__extend": {
+            "diff": "--- a/src/main.go\n+++ b/src/main.go\n@@ -3,7 +3,7 @@\n...",
+            "diff_stats": {"added": 1, "removed": 1, "hunks": 1, "context_lines": 3}
+        }
     }
 }
 ```
@@ -54,6 +58,27 @@ The replacement is **exact** — `old_string` must match the file content charac
 | `file_path` | `string` | The input path as provided. |
 | `status` | `string` | Always `"success"` on a successful edit. |
 | `message` | `string` | Human-readable summary, e.g. `"Successfully replaced 2 occurrence(s)"`. |
+| `__extend` | `object` | **Optional** extension payload, currently carrying the rendered change as a standard unified diff — see [`__extend`](#extend) below. Clients targeted at LLMs strip it so the model does not see it; front-ends read it to render the change. |
+
+### `__extend`
+
+`__extend` is an **extension carrier**: the core result fields above never change shape, and any
+unknown key here may be ignored. It is omitted entirely when there is nothing to report (for
+example when the replacement produced no textual change).
+
+| Field | Type | Description |
+|---|---|---|
+| `diff` | `string` | Standard **unified diff** of the change (`--- a/<file_path>` / `+++ b/<file_path>`, `@@ -l,s +l,s @@` hunks, 3 lines of context, `\ No newline at end of file` where applicable). Absolute `file_path` values are emitted verbatim **without** the `a/` `b/` prefixes. |
+| `diff_stats` | `object` | `{added, removed, hunks, context_lines}` computed on the **full** diff, so it stays correct even when `diff` is truncated. |
+| `diff_truncated` | `boolean` | Present (`true`) when `diff` hit the 16 KB / 400 line budget and was cut at a line boundary; a trailing `... (N bytes omitted) ...` marker is appended. |
+| `diff_omitted` | `string` | Present when no diff could be produced: `binary` (NUL byte in the first 8 KB), `non_utf8`, or `too_large` (either side > 1 MB). |
+
+Notes:
+
+- The diff text is **always LF**; CRLF line endings are stripped in the diff only (the file on disk is
+  untouched). Applying such a patch reproduces the *LF view* of the new content.
+- Generating the diff never affects the edit itself: if it cannot be produced, the tool still returns
+  `status: "success"` and simply omits `diff` (with `diff_omitted` explaining why).
 
 ## Implementation Details
 

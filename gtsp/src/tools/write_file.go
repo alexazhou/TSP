@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"os"
 	"path/filepath"
 )
@@ -19,6 +19,8 @@ type WriteFileParams struct {
 type WriteFileResult struct {
 	Path    string `json:"file_path"`
 	Written int64  `json:"written"`
+	// Extend 是扩展载体（__extend）：当前只放 unified diff。
+	Extend *ExtendPayload `json:"__extend,omitempty"`
 }
 
 var WriteFileSchema = api.ToolDefinition{
@@ -75,6 +77,16 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 		return nil, fmt.Errorf("failed to create directory %s: %v", dir, err)
 	}
 
+	// 2.5 读旧内容用于生成 diff（读不到就不给 diff，绝不因此影响写入）
+	var beforePtr *string
+	isNew := false
+	if old, readErr := os.ReadFile(absPath); readErr == nil {
+		oldText := string(old)
+		beforePtr = &oldText
+	} else if os.IsNotExist(readErr) {
+		isNew = true
+	}
+
 	// 3. Atomic write: write to temp file first
 	tmpPath := absPath + ".tmp"
 	err = os.WriteFile(tmpPath, []byte(p.Content), 0644)
@@ -92,5 +104,6 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 	return WriteFileResult{
 		Path:    p.Path,
 		Written: int64(len(p.Content)),
+		Extend:  BuildFileExtend(p.Path, beforePtr, p.Content, isNew),
 	}, nil
 }

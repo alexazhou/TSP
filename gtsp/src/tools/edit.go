@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"os"
 	"strings"
 )
@@ -22,6 +22,9 @@ type EditResult struct {
 	FilePath string `json:"file_path"`
 	Status   string `json:"status"`
 	Message  string `json:"message"`
+	// Extend 是扩展载体（__extend）：当前只放 unified diff。
+	// 客户端会把它从核心结果里摘出，模型默认看不到，需要时手动取。
+	Extend *ExtendPayload `json:"__extend,omitempty"`
 }
 
 var EditSchema = api.ToolDefinition{
@@ -112,9 +115,11 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 		return nil, fmt.Errorf("failed to commit edits: %v", err)
 	}
 
+	before := fileContent
 	return EditResult{
 		FilePath: p.FilePath,
 		Status:   "success",
 		Message:  fmt.Sprintf("Successfully replaced %d occurrence(s)", count),
+		Extend:   BuildFileExtend(p.FilePath, &before, newContent, false),
 	}, nil
 }

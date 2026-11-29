@@ -25,7 +25,7 @@ type WriteFileResult struct {
 
 var WriteFileSchema = api.ToolDefinition{
 	Name:        "write_file",
-	Description: "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Use this tool when you need to create a new file or fully overwrite an existing one",
+	Description: "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Use this tool when you need to create a new file or fully overwrite an existing one\n- On success the result may also carry an `__extend` payload with the change as a standard unified diff (for client-side rendering; LLM-facing clients strip it, so it is not part of the result you see)",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"gTSP/src/api"
 	"gTSP/src/tools"
 )
 
@@ -648,4 +649,21 @@ func TestBuildFileExtend_RandomRoundTrip(t *testing.T) {
 	}
 	t.Logf("随机往返 %d 轮：全部 apply 后逐字节一致（其中仅换行态变化 %d 例，两侧内容相同跳过 %d 例）",
 		rounds, onlyNL, same)
+}
+
+// TestToolDescriptionsMentionExtend 交付标准 5：模型可见的工具说明必须与实现一致。
+// `__extend` 是新出现的返回字段，两个工具的 Description 都要提到它（并说明面向 LLM 的
+// 客户端会摘掉，避免模型以为自己能看到 diff）。这条判据防「实现加了、说明没加」回退。
+func TestToolDescriptionsMentionExtend(t *testing.T) {
+	for _, schema := range []api.ToolDefinition{tools.EditSchema, tools.WriteFileSchema} {
+		if !strings.Contains(schema.Description, "__extend") {
+			t.Errorf("%s 的 Description 未提及 __extend: %q", schema.Name, schema.Description)
+		}
+		if !strings.Contains(schema.Description, "unified diff") {
+			t.Errorf("%s 的 Description 未说明 __extend 内容是 unified diff", schema.Name)
+		}
+		if !strings.Contains(schema.Description, "strip") {
+			t.Errorf("%s 的 Description 未说明客户端会摘掉该字段（模型看不到）", schema.Name)
+		}
+	}
 }

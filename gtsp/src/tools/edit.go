@@ -29,7 +29,7 @@ type EditResult struct {
 
 var EditSchema = api.ToolDefinition{
 	Name:        "edit",
-	Description: "- Performs precision string replacement in a file\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation and line endings\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely",
+	Description: "- Performs precision string replacement in a file\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation and line endings\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely\n- On success the result may also carry an `__extend` payload with the change as a standard unified diff (for client-side rendering; LLM-facing clients strip it, so it is not part of the result you see)",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",

@@ -27,10 +27,14 @@ Connect + initialize. Returns self for chaining.
 await tsp.start() -> TSPClient
 ```
 
-Execute tool call.
+Execute tool call. Returns the core result in `output`; an optional extension payload
+(the TSP result's `__extend`, e.g. the unified diff of `edit` / `write_file`) is extracted
+into `result.extend` so that it never reaches the model through adapters.
 ```python
 call = ToolCall(name="read_file", input={"file_path": "hello.txt"})
 result = await tsp.call_tool(call) -> ToolResult
+
+diff = result.get_extend("diff")        # None when there is no extension
 ```
 
 Close connection gracefully.
@@ -88,7 +92,25 @@ adapter.to_tool_messages(results) -> List[dict]
 |-------|------|-------------|
 | `call_id` | str | Tool call ID |
 | `name` | str | Tool name |
-| `output` | str | Result (JSON string) |
+| `output` | str | Core result (`__extend` removed) |
+| `extend` | dict \| None | Extension payload extracted from the result's `__extend`; `None` when absent |
+
+`ToolResult.get_extend(key, default=None)` reads one item from `extend` (e.g. `"diff"`,
+`"diff_stats"`), returning `default` when there is no payload or no such key.
+
+### `__extend` (extension payload)
+
+`__extend` is a TSP result field that carries data meant for the **caller**, not for the model.
+`call_tool()` removes it from `output` and puts it into `ToolResult.extend`, so anything built from
+`output` (OpenAI `tool` messages, Anthropic `tool_result` blocks) is free of it — the model never
+sees a diff unless you feed it explicitly.
+
+The low-level `request()` is a raw channel and keeps `__extend` untouched:
+
+```python
+raw = await tsp.request("tool", {"file_path": "a.txt", "old_string": "x", "new_string": "y"}, tool="edit")
+raw["__extend"]["diff"]      # still visible here
+```
 
 ### ToolCall
 

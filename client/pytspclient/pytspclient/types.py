@@ -171,4 +171,18 @@ class ToolResult:
     """工具执行结果（统一中间格式）"""
     call_id: str  # 对应 ToolCall.id
     name: str     # 工具名（Anthropic 不需要，但保留备用）
-    output: Union[Dict[str, Any], List[Any], str]  # 原始结果
+    output: Union[Dict[str, Any], List[Any], str]  # 核心结果（已剔除扩展载荷）
+    # 扩展载荷：TSP 结果里的 `__extend` 由 `TSPClient.call_tool` 摘到这里，
+    # `output` 中不再包含它。Adapter 只消费 `output`，所以模型默认看不到扩展内容
+    # （如 edit / write_file 的 unified diff）；需要时由调用方手动取：
+    #     result.get_extend("diff")
+    extend: Optional[Dict[str, Any]] = None
+
+    def get_extend(self, key: str, default: Any = None) -> Any:
+        """读取扩展载荷中的某一项（如 `"diff"`）。
+
+        无扩展载荷、或该键不存在时返回 `default`。
+        """
+        if not self.extend:
+            return default
+        return self.extend.get(key, default)

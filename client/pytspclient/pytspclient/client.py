@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .types import (
     TSPRequest, TSPResponse, TSPEvent, TSPException,
@@ -23,6 +23,25 @@ _DEFAULT_PROTOCOL_VERSION = "0.3"
 # asyncio 默认 64KB（2**16），read_image 等大响应（base64 可达数 MB）会超出导致读取失败，
 # 这里放宽到 10MB 以支持大图片等大 payload。
 _STREAM_READER_LIMIT = 10 * 1024 * 1024
+
+# TSP 结果中的扩展载荷键名：它们不属于核心结果，客户端在 call_tool 里摘出，
+# 不进入 output（因此也不会进入模型上下文）。低层 request() 保持原样可见。
+EXTEND_KEY = "__extend"
+
+
+def _split_extend(result: Any) -> "Tuple[Any, Optional[Dict[str, Any]]]":
+    """把结果里的 `__extend` 摘出来。
+
+    返回 `(去掉 __extend 的结果, extend 载荷)`：
+    - 结果是 dict 且含 `__extend`：`output` 为**不含该键的浅拷贝**（不改动入参），
+      `extend` 为该键的值（非 dict 时归一为 None）；
+    - 其它情况：原样返回 `(result, None)`。
+    """
+    if isinstance(result, dict) and EXTEND_KEY in result:
+        output = {k: v for k, v in result.items() if k != EXTEND_KEY}
+        payload = result[EXTEND_KEY]
+        return output, (payload if isinstance(payload, dict) else None)
+    return result, None
 
 
 class TSPClient:
@@ -237,10 +256,16 @@ class TSPClient:
         return await self.request("sandbox", config)
 
     async def call_tool(self, call: ToolCall) -> ToolResult:
-        """执行工具调用。"""
+        """执行工具调用。
+
+        结果里的 `__extend` 扩展载荷会被摘出到 `ToolResult.extend`，`output`
+        只保留核心字段。这样走 adapter 时模型默认看不到扩展内容（如 edit /
+        write_file 的 unified diff），调用方可手动获取：`result.get_extend("diff")`。
+        """
         tsp_resp = await self.request("tool", call.input, tool=call.name)
         resp = TSPToolResponse.from_any(tsp_resp)
-        return ToolResult(call_id=call.id, name=call.name, output=resp.result)
+        output, extend = _split_extend(resp.result)
+        return ToolResult(call_id=call.id, name=call.name, output=output, extend=extend)
 
     async def shutdown(self):
         try:

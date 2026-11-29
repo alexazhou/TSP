@@ -27,10 +27,14 @@ tsp.workdir: str            # TSP 工作目录
 await tsp.start() -> TSPClient
 ```
 
-执行工具调用。
+执行工具调用。核心结果放在 `output`；可选的扩展载荷（TSP 结果里的 `__extend`，
+如 `edit` / `write_file` 的 unified diff）被摘到 `result.extend`，因此经 adapter 发给模型时
+不会带上它。
 ```python
 call = ToolCall(name="read_file", input={"file_path": "hello.txt"})
 result = await tsp.call_tool(call) -> ToolResult
+
+diff = result.get_extend("diff")        # 无扩展载荷时为 None
 ```
 
 优雅关闭连接。
@@ -88,7 +92,24 @@ adapter.to_tool_messages(results) -> List[dict]
 |------|------|------|
 | `call_id` | str | 工具调用 ID |
 | `name` | str | 工具名称 |
-| `output` | str | 结果（JSON 字符串） |
+| `output` | str | 核心结果（已剔除 `__extend`） |
+| `extend` | dict \| None | 从结果 `__extend` 摘出的扩展载荷；无则为 `None` |
+
+`ToolResult.get_extend(key, default=None)`：从 `extend` 里取一项（如 `"diff"`、`"diff_stats"`），
+无扩展载荷或无该键时返回 `default`。
+
+### `__extend`（扩展载荷）
+
+`__extend` 是 TSP 结果里给**调用方**看、而非给模型看的字段。`call_tool()` 把它从 `output`
+摘出并放进 `ToolResult.extend`，因此由 `output` 生成的一切（OpenAI 的 `tool` 消息、Anthropic 的
+`tool_result` block）都不含它——除非你主动喂给模型，模型看不到 diff。
+
+低层 `request()` 是裸通道，原样保留 `__extend`：
+
+```python
+raw = await tsp.request("tool", {"file_path": "a.txt", "old_string": "x", "new_string": "y"}, tool="edit")
+raw["__extend"]["diff"]      # 在这里仍可见
+```
 
 ### ToolCall
 

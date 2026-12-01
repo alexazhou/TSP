@@ -117,11 +117,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	// temp-dir: only recorded here; nothing validates or creates it, so passing an
-	// arbitrary path must never fail startup.
+	// temp-dir: 与 --log-path 同口径——不存在就建，建好后落探针文件验可写；
+	// 不可用一律在启动阶段报错退出，不留到真正落临时文件时才炸。
 	if *tempDir != "" {
 		if err := api.SetTempDir(*tempDir); err != nil {
-			log.Printf("Warning: cannot use --temp-dir %q: %v (falling back to system temp dir)", *tempDir, err)
+			fmt.Fprintf(os.Stderr, "Error setting temp dir: %v\n", err)
+			os.Exit(1)
 		}
 	}
 	log.Printf("Temp dir: %s", api.GetTempDir())

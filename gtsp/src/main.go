@@ -1,12 +1,12 @@
 package main
 
 import (
-	"gTSP/src/api"
-	"gTSP/src/pal"
-	"gTSP/src/tools"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"gTSP/src/api"
+	"gTSP/src/pal"
+	"gTSP/src/tools"
 	"log"
 	"os"
 	"os/signal"
@@ -69,7 +69,7 @@ func main() {
 	// Determine default log path relative to executable
 	exePath, _ := os.Executable()
 	defaultLogPath := filepath.Join(filepath.Dir(exePath), "logs")
-	
+
 	// Default workdir root is current working directory
 	cwd, _ := os.Getwd()
 
@@ -79,7 +79,7 @@ func main() {
 	flag.BoolVar(&help, "help", false, "Show this help message")
 	flag.BoolVar(&version, "v", false, "Show version")
 	flag.BoolVar(&version, "version", false, "Show version")
-	
+
 	port := flag.Int("port", 0, "Start WebSocket server on specified port (used with --mode websocket)")
 	mode := flag.String("mode", "stdio", "The communication mode: 'stdio' or 'websocket'")
 	logPath := flag.String("log-path", defaultLogPath, "The path to store log files")
@@ -95,9 +95,9 @@ func main() {
 	flag.Var(&allowWrite, "allow-write", "Allow write tools; optionally restrict to comma-separated paths")
 
 	maxImageSize := flag.Int64("max-image-size", 5*1024*1024, "Max image file size in bytes for read_image (default 5MB, 0 = no limit)")
-	
+
 	flag.BoolVar(&schemaFlag, "schema", false, "Output JSON schema for all tools")
-	
+
 	flag.Usage = printUsage
 	flag.Parse()
 
@@ -226,7 +226,7 @@ func main() {
 func handleSchemaCommand(dispatcher *api.Dispatcher, outputFile string) {
 	schemasMap := dispatcher.GetSchemas()
 	schemas := make([]interface{}, 0, len(schemasMap))
-	
+
 	order := []string{"list_dir", "read_file", "read_image", "write_file", "edit", "grep_search", "glob", "execute_bash", "process_output", "process_stop"}
 	for _, name := range order {
 		if s, ok := schemasMap[name]; ok {

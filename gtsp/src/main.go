@@ -61,6 +61,7 @@ func printUsage() {
 	fmt.Println("  --allow-write=paths    Allow write tools restricted to comma-separated paths (requires --sandbox)")
 	fmt.Println("  --max-image-size int   Max image file size in bytes for read_image (default 5242880, 0 = no limit)")
 	fmt.Println("  --log-path path        Directory to store log files (default <executable_dir>/logs)")
+	fmt.Println("  --temp-dir path        Directory to use for temporary files (default system temp dir)")
 	fmt.Println()
 }
 
@@ -82,6 +83,7 @@ func main() {
 	port := flag.Int("port", 0, "Start WebSocket server on specified port (used with --mode websocket)")
 	mode := flag.String("mode", "stdio", "The communication mode: 'stdio' or 'websocket'")
 	logPath := flag.String("log-path", defaultLogPath, "The path to store log files")
+	tempDir := flag.String("temp-dir", "", "The directory to use for temporary files (default: system temp dir)")
 	sandbox := flag.Bool("sandbox", false, "Enable sandbox restrictions")
 	workdir := flag.String("workdir", "", "Set process working directory (default: current dir)")
 	accessRoot := flag.String("access-root", "", "Restrict accessible paths to this root (requires --sandbox)")
@@ -114,6 +116,15 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error initializing logger: %v\n", err)
 		os.Exit(1)
 	}
+
+	// temp-dir: only recorded here; nothing validates or creates it, so passing an
+	// arbitrary path must never fail startup.
+	if *tempDir != "" {
+		if err := api.SetTempDir(*tempDir); err != nil {
+			log.Printf("Warning: cannot use --temp-dir %q: %v (falling back to system temp dir)", *tempDir, err)
+		}
+	}
+	log.Printf("Temp dir: %s", api.GetTempDir())
 
 	// workdir: change process cwd if specified
 	if *workdir != "" {

@@ -15,5 +15,5 @@
 *   `file_path` (string): 文件的绝对路径。
 *   `old_string` (string): 待替换的原始文本块（必须精确匹配）。
 *   `new_string` (string): 替换后的目标文本。
-*   `allow_multiple` (boolean, 可选): 是否允许替换所有匹配项，默认为 `false`。
-*   `instruction` (string, 可选): 描述此次修改的意图，用于日志记录。
+*   `allow_multiple` (`boolean | null`, 可选): 是否允许替换所有匹配项，默认为 `false`。
+*   `instruction` (`string | null`, 可选): 描述此次修改的意图，用于日志记录。

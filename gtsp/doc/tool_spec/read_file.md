@@ -16,7 +16,7 @@
 *   **`file_path`** (string): 文件的绝对路径。
 *   **`start_line`** (`integer | null`, 可选): 读取的起始行号（从 1 开始）。
 *   **`end_line`** (`integer | null`, 可选): 读取的结束行号（闭区间）。
-*   **`encoding`** (string, 可选): 文件编码格式，默认 `utf-8`。
+*   **`encoding`** (`string | null`, 可选): 文件编码格式，默认 `utf-8`。
 *   整数字段接受等值写法（`2.0` / `2e0` / `1.5e1`）：校验前会无损转换为十进制整数字面量再交给 handler；非整数（`2.5`）与超出 Go `int` 范围的值拒绝（`protocol/invalid_params`）。详见 `spec/Protocol.zh.md` §4.2.1。
 
 ## 4. 返回值 (JSON)

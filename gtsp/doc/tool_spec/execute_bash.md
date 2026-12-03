@@ -15,9 +15,9 @@
 ## 3. 参数定义 (JSON)
 *   **`command`** (string): 要执行的 shell 命令。具体解释器按平台而定：Unix 上是 `bash -c`，Windows 上是 busybox `ash`（POSIX sh，不是 bash）。
 *   **`task_timeout`** (`integer | null`, 可选): 命令执行的最大秒数，默认 180 秒。设为 0 或省略都使用默认值（注意：**不是** 0 = 立即后台）。
-*   **`timeout_action`** (string, 可选): 超时后行为。`"background"`（默认）提升为后台进程；`"kill"` 终止进程组并返回部分输出。
-*   **`run_in_background`** (boolean, 可选): 是否在后台运行。若为 `true`，工具启动命令后立即返回进程信息。
-*   **`description`** (string, 可选): 对该操作的简要说明，增强操作的可审计性。
+*   **`timeout_action`** (`string | null`, 可选): 超时后行为。`"background"`（默认）提升为后台进程；`"kill"` 终止进程组并返回部分输出。
+*   **`run_in_background`** (`boolean | null`, 可选): 是否在后台运行。若为 `true`，工具启动命令后立即返回进程信息。
+*   **`description`** (`string | null`, 可选): 对该操作的简要说明，增强操作的可审计性。
 *   整数字段接受等值写法（`2.0` / `2e0` / `1.5e1`）：校验前会无损转换为十进制整数字面量再交给 handler；非整数（`2.5`）与超出 Go `int` 范围的值拒绝（`protocol/invalid_params`）。详见 `spec/Protocol.zh.md` §4.2.1。
 
 ## 4. 返回值结构

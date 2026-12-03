@@ -30,8 +30,8 @@ The replacement is **exact** — `old_string` must match the file content charac
 | `file_path` | `string` | **Yes** | Path to the file to modify. Subject to workspace sandbox. |
 | `old_string` | `string` | **Yes** | The exact literal text to find and replace. Whitespace is significant. |
 | `new_string` | `string` | **Yes** | The replacement text. May be empty string to delete `old_string`. |
-| `allow_multiple` | `boolean` | No | If `true`, replace all occurrences. Default: `false` — fails if more than one occurrence is found. |
-| `instruction` | `string` | No | Optional human-readable description of the change (for logging). |
+| `allow_multiple` | `boolean` \| `null` | No | If `true`, replace all occurrences. Default: `false` — fails if more than one occurrence is found. |
+| `instruction` | `string` \| `null` | No | Optional human-readable description of the change (for logging). |
 
 ## Response
 

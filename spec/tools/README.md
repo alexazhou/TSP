@@ -47,10 +47,11 @@ The `input_schema` of each tool follows [JSON Schema draft 2020-12](https://json
 
 ### Type Notation in This Reference
 
-The tables below describe types in prose, not as raw JSON Schema. Two conventions matter:
+The tables below describe types in prose, not as raw JSON Schema. Three conventions matter:
 
 - `integer | null`, `string | null`, … — the actual schema declares a type union `["integer","null"]`. For **parameters** this means the field is optional and may be sent as `null` (equivalent to omitting it); for **results** it means the value may be `null` in the stated conditions.
 - `string[]` — a JSON array of strings.
+- **Every optional parameter in these tables is nullable.** `string | null`, `boolean | null`, `string[] | null` are all the same mechanism as above; an optional row never means "must be a string and nothing else". Integer columns are no different — they merely carry the extra `x-gtsp-strict-integer` keyword.
 
 ### Integer Parameters
 

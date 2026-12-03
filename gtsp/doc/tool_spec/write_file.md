@@ -14,4 +14,4 @@
 ## 3. 参数定义 (JSON)
 *   **`file_path`** (string): 文件的绝对路径。
 *   **`content`** (string): 要写入的完整文本内容。
-*   **`encoding`** (string, 可选): 文件编码格式，默认 `utf-8`。
+*   **`encoding`** (`string | null`, 可选): 文件编码格式，默认 `utf-8`。

@@ -25,8 +25,8 @@ Use `glob` when you know the naming convention of the files you're looking for (
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pattern` | `string` | **Yes** | A glob pattern relative to `path`. Supports `*`, `**`, `?`, and `{a,b}` syntax. |
-| `path` | `string` | No | Base directory to search within. Default: workspace root. Subject to workspace sandbox. Returned matches are relative to this directory. |
-| `case_sensitive` | `boolean` | No | Whether pattern matching is case-sensitive. Default: `false`. |
+| `path` | `string` \| `null` | No | Base directory to search within. Default: workspace root. Subject to workspace sandbox. Returned matches are relative to this directory. |
+| `case_sensitive` | `boolean` \| `null` | No | Whether pattern matching is case-sensitive. Default: `false`. |
 
 ### Glob Pattern Syntax
 

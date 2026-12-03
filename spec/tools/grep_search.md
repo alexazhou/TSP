@@ -32,11 +32,11 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `pattern` | `string` | **Yes** | The search pattern. Interpreted as a Go regular expression unless `fixed_strings` is `true`. |
-| `path` | `string` | No | Subdirectory to search within. Default: workspace root (`.`). Subject to workspace sandbox. Returned match paths are relative to this directory. |
-| `include_pattern` | `string` | No | Glob pattern to restrict which files are searched (e.g., `"*.go"`, `"*.{ts,tsx}"`). |
-| `exclude_pattern` | `string` | No | Glob pattern to exclude files (e.g., `"*_test.go"`). *(Currently applied at filename level.)* |
-| `fixed_strings` | `boolean` | No | Treat `pattern` as a literal string (no regex). Default: `false`. |
-| `case_sensitive` | `boolean` | No | Whether the match is case-sensitive. Default: `false` (case-insensitive). |
+| `path` | `string` \| `null` | No | Subdirectory to search within. Default: workspace root (`.`). Subject to workspace sandbox. Returned match paths are relative to this directory. |
+| `include_pattern` | `string` \| `null` | No | Glob pattern to restrict which files are searched (e.g., `"*.go"`, `"*.{ts,tsx}"`). |
+| `exclude_pattern` | `string` \| `null` | No | Glob pattern to exclude files (e.g., `"*_test.go"`). *(Currently applied at filename level.)* |
+| `fixed_strings` | `boolean` \| `null` | No | Treat `pattern` as a literal string (no regex). Default: `false`. |
+| `case_sensitive` | `boolean` \| `null` | No | Whether the match is case-sensitive. Default: `false` (case-insensitive). |
 | `context` | `integer` \| `null` | No | Number of lines to include before and after each match. Default: `0`. |
 | `total_max_matches` | `integer` \| `null` | No | Maximum total matches to return across all files. Default: `100`. |
 | `max_matches_per_file` | `integer` \| `null` | No | Maximum matches to return per file. Default: `10`. |

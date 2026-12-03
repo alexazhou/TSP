@@ -26,7 +26,7 @@ Use `write_file` to create a new file or replace a file's content in its entiret
 |---|---|---|---|
 | `file_path` | `string` | **Yes** | Destination path. Subject to workspace sandbox. |
 | `content` | `string` | **Yes** | Complete file content to write. Must be the full content — do not use placeholders like `// ... existing code ...`. |
-| `encoding` | `string` | No | File encoding. Default: `utf-8`. |
+| `encoding` | `string` \| `null` | No | File encoding. Default: `utf-8`. |
 
 ## Response
 

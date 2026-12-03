@@ -45,12 +45,12 @@ A command that completes synchronously **without** surviving descendants produce
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `process_id` | `string` | **Yes** | — | Opaque handle returned by `execute_bash` (background start, timeout promotion, or sync handover). |
-| `block` | `boolean` | No | `true` | If `true`, wait until the process exits **and its surviving descendants exit** (polled at 100 ms intervals) or the deadline expires. If `false`, return the current snapshot immediately; `timeout` is ignored. |
+| `block` | `boolean` \| `null` | No | `true` | If `true`, wait until the process exits **and its surviving descendants exit** (polled at 100 ms intervals) or the deadline expires. If `false`, return the current snapshot immediately; `timeout` is ignored. |
 | `timeout` | `integer` \| `null` | No | `30000` | Maximum milliseconds to wait when `block: true`. Values `> 60000` are silently clamped to `60000`; values `<= 0` (including `0`) return immediately. This is an **absolute** deadline covering both the main process and the descendant wait — it is not restarted between stages. **Note:** the actual effective wait time is also limited by the client's transport request timeout (typically 30–65 s); if you need to wait longer, use `block: false` and poll repeatedly. |
 | `stdout_offset` | `integer` \| `null` | No | `null` (tail mode) | Explicit incremental read start for stdout. `minimum: 0`. Omit it to get the default tail mode. |
 | `stderr_offset` | `integer` \| `null` | No | `null` (tail mode) | Explicit incremental read start for stderr. `minimum: 0`. |
 | `tail_lines` | `integer` \| `null` | No | `null` | Return at most the last N lines of **both** streams. `minimum: 1`, `maximum: 1000`; values `> 1000` are silently clamped to `1000`. **Mutually exclusive** with `stdout_offset` / `stderr_offset`. |
-| `include_output` | `boolean` | No | `true` | When `false`, no output is returned at all (zero-copy status read) and the cursors advance to the latest **finalized** position (`max(passed offset, committed bytes)`). Use `tail_lines`, or pass an earlier `*_offset`, afterwards to read the results. |
+| `include_output` | `boolean` \| `null` | No | `true` | When `false`, no output is returned at all (zero-copy status read) and the cursors advance to the latest **finalized** position (`max(passed offset, committed bytes)`). Use `tail_lines`, or pass an earlier `*_offset`, afterwards to read the results. |
 
 > **Integer parameters** (`integer | null`): an exactly equal decimal or exponent form (`2.0`, `2e0`, `1.5e1`) is converted losslessly before validation and the tool receives the integer; non-integral values (`2.5`) and out-of-range values are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).
 

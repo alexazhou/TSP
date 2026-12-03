@@ -30,7 +30,7 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 | `file_path` | `string` | **Yes** | Path to the file to read. Subject to workspace sandbox. |
 | `start_line` | `integer` \| `null` | No | 1-based line number to start reading from. Default: `1`. |
 | `end_line` | `integer` \| `null` | No | 1-based line number to stop reading at (inclusive). Default: end of file, capped at `start_line + 499`. |
-| `encoding` | `string` | No | File encoding. Default: `utf-8`. |
+| `encoding` | `string` \| `null` | No | File encoding. Default: `utf-8`. |
 
 > **Integer parameters** (`integer | null`): an exactly equal decimal or exponent form (`2.0`, `2e0`, `1.5e1`) is converted losslessly before validation and the tool receives the integer; non-integral values (`2.5`) and out-of-range values are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).
 

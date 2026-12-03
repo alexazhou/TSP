@@ -10,7 +10,8 @@
 
 ## 3. 参数定义 (JSON)
 *   **`pattern`** (string, 必填): Glob 路径匹配模式（如 `src/**/*.go`）。
-*   **`case_sensitive`** (boolean, 可选): 路径匹配是否区分大小写，默认 `false`。
+*   **`path`** (`string | null`, 可选): 搜索的基准目录，默认为工作区根目录。返回的匹配路径相对于该目录。
+*   **`case_sensitive`** (`boolean | null`, 可选): 路径匹配是否区分大小写，默认 `false`。
 
 ## 4. 返回值格式
 *   **array of string**: 返回匹配的文件绝对/相对路径列表。

@@ -29,9 +29,9 @@ Use `execute_bash` for operations that cannot be expressed through the other too
 |---|---|---|---|
 | `command` | `string` | — | **Required.** The shell command to execute. The interpreter is platform-dependent: `bash -c` on Unix, busybox `ash` (POSIX sh, **not** bash) on Windows. |
 | `task_timeout` | `integer` \| `null` | `180` | Timeout in seconds. `0` or omitted means use the default (180 s) — it does **not** mean "run in background immediately". Ignored when `run_in_background: true`. |
-| `timeout_action` | `string` | `"background"` | Action when timeout expires: `"background"` promotes to background; `"kill"` terminates the process group and returns partial output. |
-| `run_in_background` | `boolean` | `false` | Start immediately in background and return a `process_id` without waiting. This is **not** equivalent to `task_timeout: 0` — that falls back to the 180 s default and only promotes on timeout. |
-| `description` | `string` | — | Optional human-readable description of the command's purpose (for logging). |
+| `timeout_action` | `string` \| `null` | `"background"` | Action when timeout expires: `"background"` promotes to background; `"kill"` terminates the process group and returns partial output. |
+| `run_in_background` | `boolean` \| `null` | `false` | Start immediately in background and return a `process_id` without waiting. This is **not** equivalent to `task_timeout: 0` — that falls back to the 180 s default and only promotes on timeout. |
+| `description` | `string` \| `null` | — | Optional human-readable description of the command's purpose (for logging). |
 
 > **Integer parameters** (`integer | null`): an exactly equal decimal or exponent form (`2.0`, `2e0`, `1.5e1`) is converted losslessly before validation and the tool receives the integer; non-integral values (`2.5`) and out-of-range values are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).
 

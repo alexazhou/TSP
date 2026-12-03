@@ -13,7 +13,8 @@
 
 ## 3. 参数定义 (JSON)
 *   **`dir_path`** (string): 要列出的目录绝对路径。
-*   **`recursive`** (boolean, 可选): 是否递归列出子目录，默认 `false`。
+*   **`recursive`** (`boolean | null`, 可选): 是否递归列出子目录，默认 `false`。
 *   **`depth`** (`integer | null`, 可选): 递归的最大深度，默认 1。
-*   **`ignore_patterns`** (array of string, 可选): 自定义的忽略规则（Glob 语法）。
+*   **`limit`** (`integer | null`, 可选): 最多返回的条目数，默认 50。响应报 `truncated: true` 时调大。
+*   **`ignore_patterns`** (`array of string | null`, 可选): 自定义的忽略规则（Glob 语法）。
 *   整数字段接受等值写法（`2.0` / `2e0` / `1.5e1`）：校验前会无损转换为十进制整数字面量再交给 handler；非整数（`2.5`）与超出 Go `int` 范围的值拒绝（`protocol/invalid_params`）。详见 `spec/Protocol.zh.md` §4.2.1。

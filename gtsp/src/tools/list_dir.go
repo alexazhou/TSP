@@ -68,12 +68,12 @@ var ListDirSchema = api.ToolDefinition{
 			"depth": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "The maximum recursion depth. 0 means current directory only. Defaults to 0. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "The maximum recursion depth. 0 means current directory only. Defaults to 0. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"limit": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Maximum number of items to return. Defaults to 50. Increase if results are truncated. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Maximum number of items to return. Defaults to 50. Increase if results are truncated. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"ignore_patterns": map[string]interface{}{
 				"type": []interface{}{"array", "null"},

@@ -8,11 +8,11 @@ package api
 //
 // 本文件做两件事：
 //  1. 用 jsonschema/v5 做标准校验（类型、必填、未知字段、数组元素、枚举、数值范围）；
-//  2. 注册扩展关键字 x-gtsp-strict-integer，拒绝「标准 schema 接受、Go int 解码不了」
-//     的整数写法（2.0 / 2e0 / "2" / 布尔 / 越界），范围按目标平台 int 位宽判断，
-//     全程不经过 float64。
+//  2. 注册扩展关键字 x-gtsp-strict-integer，要求该整数字段最终是十进制整数字面量
+//     且在目标平台 int 范围内（"2" / 布尔 / 越界 / 非整数一律拒），全程不经过 float64。
 //
-// 校验通过后交给 handler 的仍然是原始 json.RawMessage，验证器不改写参数。
+// 第二阶段的无损转换层（2.0 → 2）在 int_conversion.go：它构造候选，本文件的验证器
+// 验证的正是候选，handler 收到的也是同一个候选——不会出现「验证 A、执行 B」。
 
 import (
 	"bytes"
@@ -115,10 +115,17 @@ func isDecimalIntegerLiteral(s string) bool {
 	return true
 }
 
+// compiledTool 是一个工具的注册产物：编译后的验证对象 + 无损整数转换计划。
+// 两者从同一份 schema 生成并在注册时固定下来，避免请求期重复解析 schema。
+type compiledTool struct {
+	validator *jsonschema.Schema
+	plan      []conversionTarget
+}
+
 // compileToolValidator 把一个工具的输入 schema 编译成可复用的验证对象。
 // schema 不是 map（没有 schema）时返回 (nil, nil)，沿用旧行为：不校验。
 // schema 非法或扩展配置非法时返回错误，由调用方在注册/启动阶段失败，不静默跳过校验。
-func compileToolValidator(toolName string, schema interface{}) (*jsonschema.Schema, error) {
+func compileToolValidator(toolName string, schema interface{}) (*compiledTool, error) {
 	schemaMap, ok := schema.(map[string]interface{})
 	if !ok {
 		return nil, nil
@@ -140,17 +147,18 @@ func compileToolValidator(toolName string, schema interface{}) (*jsonschema.Sche
 	if err != nil {
 		return nil, fmt.Errorf("tool %q: invalid input schema: %v", toolName, err)
 	}
-	return compiled, nil
+	return &compiledTool{validator: compiled, plan: buildConversionPlan(schemaMap)}, nil
 }
 
-// validateInputAgainstSchema 校验工具入参。
+// prepareInput 把原始入参变成「校验通过、且与 handler 实际收到内容一致」的 JSON。
 //
-// 解码用 UseNumber 保留数字原始写法（2 / 2.0 / 2e0 分别是 json.Number("2")、
-// ("2.0")、("2e0")），并要求解码完整消费 input。校验失败返回的错误文本已包含
-// 字段路径、期望规则与实际值，可直接作为 protocol/invalid_params 的 detail 下发。
-func validateInputAgainstSchema(schema *jsonschema.Schema, raw json.RawMessage) error {
+//   - 没有发生转换时返回原始 json.RawMessage（逐字节保留，行为与第一阶段一致）；
+//   - 发生转换时返回通过验证的候选序列化结果，并把转换明细一并返回供日志使用。
+//
+// 候选序列化失败属于服务端问题（internalPreparationError），handler 不会执行。
+func (t *compiledTool) prepareInput(raw json.RawMessage) (json.RawMessage, []conversion, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return errors.New("invalid params: missing input")
+		return nil, nil, errors.New("invalid params: missing input")
 	}
 
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -158,17 +166,42 @@ func validateInputAgainstSchema(schema *jsonschema.Schema, raw json.RawMessage) 
 
 	var input interface{}
 	if err := decoder.Decode(&input); err != nil {
-		return fmt.Errorf("invalid params: %v", err)
+		return nil, nil, fmt.Errorf("invalid params: %v", err)
 	}
 	var trailing interface{}
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return errors.New("invalid params: unexpected trailing data after JSON value")
+		return nil, nil, errors.New("invalid params: unexpected trailing data after JSON value")
 	}
 
-	if err := schema.Validate(input); err != nil {
-		return formatValidationError(err, input)
+	// 转换在副本上进行：原始 input 仍保持收到的样子，供错误文本展示实际值。
+	candidate := input
+	var conversions []conversion
+	if len(t.plan) > 0 {
+		copied := deepCopyJSON(input)
+		applied, err := applyConversionPlan(copied, t.plan)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(applied) > 0 {
+			candidate = copied
+			conversions = applied
+		}
 	}
-	return nil
+
+	if err := t.validator.Validate(candidate); err != nil {
+		// 错误文本里的实际值取原始 input：用户看到的是自己发的内容，不是转换后的形式。
+		return nil, nil, formatValidationError(err, input)
+	}
+
+	if len(conversions) == 0 {
+		return raw, nil, nil
+	}
+
+	encoded, err := json.Marshal(candidate)
+	if err != nil {
+		return nil, nil, internalPreparationError{err: fmt.Errorf("failed to serialize converted params: %v", err)}
+	}
+	return encoded, conversions, nil
 }
 
 // formatValidationError 把库返回的错误树压成一条可定位的文本。

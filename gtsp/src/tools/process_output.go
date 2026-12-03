@@ -70,26 +70,26 @@ var ProcessOutputSchema = api.ToolDefinition{
 			"timeout": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Max wait time in ms when block:true. Defaults to 30000, values > 60000 are clamped to 60000, values <= 0 return immediately. Note: actual effective wait time is also limited by the client's transport request timeout (typically 30-65s); if you need to wait longer, use block:false and poll repeatedly. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Max wait time in ms when block:true. Defaults to 30000, values > 60000 are clamped to 60000, values <= 0 return immediately. Note: actual effective wait time is also limited by the client's transport request timeout (typically 30-65s); if you need to wait longer, use block:false and poll repeatedly. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"stdout_offset": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
 				"minimum":               0,
-				"description":           "Explicit incremental read start for stdout (omit for the default tail mode). Page boundaries may fall inside a line; resume from the returned stdout_offset to concatenate pages byte-exactly. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Explicit incremental read start for stdout (omit for the default tail mode). Page boundaries may fall inside a line; resume from the returned stdout_offset to concatenate pages byte-exactly. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"stderr_offset": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
 				"minimum":               0,
-				"description":           "Explicit incremental read start for stderr (omit for the default tail mode). Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Explicit incremental read start for stderr (omit for the default tail mode). Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"tail_lines": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
 				"minimum":               1,
 				"maximum":               1000,
-				"description":           "Return at most the last N lines of both streams (values > 1000 are clamped). Mutually exclusive with stdout_offset/stderr_offset. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Return at most the last N lines of both streams (values > 1000 are clamped). Mutually exclusive with stdout_offset/stderr_offset. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"include_output": map[string]interface{}{
 				"type":        []interface{}{"boolean", "null"},

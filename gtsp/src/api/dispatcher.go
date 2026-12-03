@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
-
-	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
 // HandlerFunc defines the signature for request handlers
@@ -22,8 +20,8 @@ type HandlerFunc func(session Session, params json.RawMessage) (interface{}, err
 type Dispatcher struct {
 	handlers   map[string]HandlerFunc
 	schemas    map[string]ToolDefinition
-	validators map[string]*jsonschema.Schema // 注册时编译好的输入 schema，验证期间可并发复用
-	toolOrder  []string                      // 保存注册顺序
+	validators map[string]*compiledTool // 注册时编译好的验证对象 + 无损转换计划，可并发复用
+	toolOrder  []string                 // 保存注册顺序
 }
 
 // NewDispatcher creates a new RPC dispatcher
@@ -31,7 +29,7 @@ func NewDispatcher() *Dispatcher {
 	return &Dispatcher{
 		handlers:   make(map[string]HandlerFunc),
 		schemas:    make(map[string]ToolDefinition),
-		validators: make(map[string]*jsonschema.Schema),
+		validators: make(map[string]*compiledTool),
 		toolOrder:  []string{},
 	}
 }
@@ -145,15 +143,30 @@ func (d *Dispatcher) HandleRequest(session Session, client Client, data []byte) 
 		// Validate params against the compiled schema before the handler runs.
 		// Tools registered without a schema have no validator and keep the old
 		// pass-through behaviour.
-		if validator, ok := d.validators[req.Tool]; ok {
-			if err := validateInputAgainstSchema(validator, req.Input); err != nil {
+		//
+		// PrepareInput 可能对整数字段做无损转换（2.0 → 2）：此时交给 handler 的
+		// 就是通过验证的那份 JSON，保证「验证的是它、执行也是它」。没有转换时
+		// 拿到的仍是原始 json.RawMessage，行为与不校验时一致。
+		handlerInput := req.Input
+		if prepared, ok := d.validators[req.Tool]; ok {
+			effective, conversions, err := prepared.prepareInput(req.Input)
+			if err != nil {
 				id := req.ID
-				d.SendError(session, client, &id, ErrInvalidParams, err.Error())
+				var internal internalPreparationError
+				if errors.As(err, &internal) {
+					d.SendError(session, client, &id, ErrInternalError, internal.Error())
+				} else {
+					d.SendError(session, client, &id, ErrInvalidParams, err.Error())
+				}
 				return
 			}
+			if len(conversions) > 0 {
+				logConversions(sessionLogger, req.Tool, conversions)
+			}
+			handlerInput = effective
 		}
 
-		result, err := handler(session, req.Input)
+		result, err := handler(session, handlerInput)
 		if err != nil {
 			id := req.ID
 			var tspErr *TSPError

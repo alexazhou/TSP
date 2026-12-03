@@ -678,7 +678,8 @@ func TestProcessOutputSchemaAndDescription(t *testing.T) {
 		if !schemaDeclaresInteger(spec["type"]) {
 			t.Errorf("%s type = %v, want integer (optionally integer|null)", name, spec["type"])
 		}
-		// 整数字段必须带严格整数标记：标准 schema 接受 2.0 / 2e0，只有插件能拦住。
+		// 整数字段必须带严格整数标记：该标记同时驱动「无损转换 2.0 → 2」与
+		// 「转换后仍须是十进制整数字面量且在 Go int 范围内」两条规则。
 		if spec[api.StrictIntegerKeyword] != true {
 			t.Errorf("%s %s = %v, want true", name, api.StrictIntegerKeyword, spec[api.StrictIntegerKeyword])
 		}

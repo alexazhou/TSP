@@ -5,10 +5,14 @@ package tools
 //
 // 判据不是读代码比对，而是真的走一遍 json.Unmarshal：
 //   - 规则放行的字面量，解码进对应整数字段必须成功且数值相等；
-//   - 规则拒绝的字面量（2.0 / 2e0 / "2" / true / 越界），encoding/json 解码也必须失败。
+//   - 规则最终拒绝的字面量（2.5 / "2" / true / 越界），encoding/json 解码也必须失败。
 //
-// 后半条是关键：它证明严格整数规则拒绝的集合与 Go 解码不了的集合一致 ——
-// 既没有多拒（把 Go 能解的拒掉），也没有少拒（放过 Go 解不了的写法）。
+// 后半条证明没有少拒：凡是规则拒绝的写法，Go 确实解不出来。
+// 前半条证明没有多拒：凡是规则接受的写法，Go 确实解得出来。
+//
+// 2.0 / 2e0 / 1.5e1 属于第三类：Go 解不出来，但第二阶段的无损转换层会先把它们改写成
+// 等值十进制整数字面量再交给 handler，所以规则不拒它们（见
+// TestConvertedLiteralsDecodeIntoIntegerFields）。
 //
 // 位宽说明：process_output 的 stdout_offset / stderr_offset 在 Go 侧是 *int64（不是
 // 文档假设的 int/*int），所以每个用例显式声明目标字段的位宽，越界值按该位宽计算。
@@ -130,8 +134,6 @@ func TestIntegerFieldsFailDecodingForRejectedLiterals(t *testing.T) {
 			name    string
 			literal string
 		}{
-			{"decimal-notation", "2.0"},
-			{"exponent-notation", "2e0"},
 			{"non-integral", "2.5"},
 			{"string", `"2"`},
 			{"boolean", "true"},
@@ -146,6 +148,49 @@ func TestIntegerFieldsFailDecodingForRejectedLiterals(t *testing.T) {
 				if err := json.Unmarshal([]byte(payload), target); err == nil {
 					t.Fatalf("%s decoded successfully, but the strict-integer rule rejects it; "+
 						"schema 与 Go 类型的口径不一致（校验比 Go 更严，会拒掉本来能用的输入）", payload)
+				}
+			})
+		}
+	}
+}
+
+// 转换层改写的字面量必须能被目标整数字段解出来，且数值精确相等。
+//
+// 这条同时说明转换层是必需的：原始写法（2.0 / 2e0 / 1.5e1）Go 解不出来，
+// 只有先改写成十进制整数字面量才能进 int。
+func TestConvertedLiteralsDecodeIntoIntegerFields(t *testing.T) {
+	conversions := []struct {
+		name      string
+		original  string
+		converted string
+		want      int64
+	}{
+		{"decimal-notation", "2.0", "2", 2},
+		{"exponent-notation", "2e0", "2", 2},
+		{"exponent-with-fraction", "1.5e1", "15", 15},
+		{"negative-decimal", "-2.0", "-2", -2},
+		{"negative-zero", "-0.0", "0", 0},
+		{"large-precision", "9007199254740993.0", "9007199254740993", 9007199254740993},
+	}
+
+	for _, decodeCase := range integerDecodeCases() {
+		for _, candidate := range conversions {
+			if decodeCase.width == 32 && candidate.want > math.MaxInt32 {
+				continue // 32 位目标放不下该值，转换层会因越界保留原值
+			}
+			t.Run(fmt.Sprintf("%s.%s=%s", decodeCase.tool, decodeCase.field, candidate.name), func(t *testing.T) {
+				originalPayload := fmt.Sprintf(`{%q:%s}`, decodeCase.field, candidate.original)
+				if err := json.Unmarshal([]byte(originalPayload), decodeCase.target()); err == nil {
+					t.Fatalf("%s 居然被 encoding/json 直接解出来了：转换层的必要性论证需要更新", originalPayload)
+				}
+
+				convertedPayload := fmt.Sprintf(`{%q:%s}`, decodeCase.field, candidate.converted)
+				target := decodeCase.target()
+				if err := json.Unmarshal([]byte(convertedPayload), target); err != nil {
+					t.Fatalf("decoding %s failed: %v (转换层给的等值字面量，Go 必须能解出来)", convertedPayload, err)
+				}
+				if got := decodeCase.value(target); got != candidate.want {
+					t.Fatalf("%s decoded to %d, want %d", decodeCase.field, got, candidate.want)
 				}
 			})
 		}

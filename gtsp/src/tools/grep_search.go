@@ -74,17 +74,17 @@ var GrepSearchSchema = api.ToolDefinition{
 			"context": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Optional: Number of context lines to return around each match. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Optional: Number of context lines to return around each match. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"total_max_matches": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Optional: Maximum total matches to return across all files. Defaults to 100. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Optional: Maximum total matches to return across all files. Defaults to 100. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"max_matches_per_file": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Optional: Maximum matches to return per individual file. Defaults to 10. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Optional: Maximum matches to return per individual file. Defaults to 10. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 		},
 		"required":             []string{"pattern"},

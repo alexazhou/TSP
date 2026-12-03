@@ -221,7 +221,9 @@ func minimalInput() map[string]map[string]string {
 	}
 }
 
-// 文档 §5 第一组：depth: 2.0 / 2e0 / 2.5 / "2" / true / 越界 全部拒绝，handler 未执行。
+// 文档 §5 第一组（第二阶段口径）：2.5 / "2" / true / 越界 仍然全部拒绝，handler 未执行。
+// 2.0 / 2e0 / 1.5e1 不再属于拒绝集合——第二阶段会把它们无损转换成整数字面量，
+// 相应判据见 lossless_int_conversion_test.go。
 func TestStrictInteger_RejectsNonDecimalLiterals(t *testing.T) {
 	h := newToolHarness(t)
 
@@ -229,10 +231,8 @@ func TestStrictInteger_RejectsNonDecimalLiterals(t *testing.T) {
 		name  string
 		value string
 	}{
-		{"decimal-notation", "2.0"},
-		{"exponent-notation", "2e0"},
-		{"exponent-with-fraction", "1.5e1"},
 		{"non-integral", "2.5"},
+		{"non-integral-close-to-integer", "2.0000000000000001"},
 		{"string", `"2"`},
 		{"boolean", "true"},
 		{"above-go-int", aboveRangeLiteral()},
@@ -278,20 +278,24 @@ func TestStrictInteger_AcceptsDecimalLiterals(t *testing.T) {
 }
 
 // 严格整数错误文本必须可定位：字段路径 + 期望规则 + 实际写法。
+//
+// 用越界字面量作为样本：它是「标准 schema 认为是整数、只有严格整数规则会拒」的那类值，
+// 能确保这条判据测的是严格整数规则自己的错误文本，而不是标准 schema 的 type 错误。
 func TestStrictInteger_ErrorTextIsActionable(t *testing.T) {
 	h := newToolHarness(t)
 
-	input := inputWith(t, minimalInput()["list_dir"], "depth", "2.0")
+	literal := aboveRangeLiteral()
+	input := inputWith(t, minimalInput()["list_dir"], "depth", literal)
 	_, _, message, _ := h.call(t, "list_dir", input)
 
-	for _, want := range []string{"depth", "decimal integer literal", "2.0"} {
+	for _, want := range []string{"depth", "decimal integer literal", literal} {
 		if !strings.Contains(message, want) {
 			t.Errorf("error message %q is missing %q", message, want)
 		}
 	}
 }
 
-// 每个整数字段都必须受约束：2.0 一律拒绝、2 一律通过。
+// 每个整数字段都必须受约束：越界一律拒绝、2 一律通过、2.0 一律转换成 2 后执行。
 func TestStrictInteger_AppliesToEveryIntegerParameter(t *testing.T) {
 	h := newToolHarness(t)
 	base := minimalInput()
@@ -299,13 +303,25 @@ func TestStrictInteger_AppliesToEveryIntegerParameter(t *testing.T) {
 	for _, parameter := range integerParameters {
 		toolName, field := parameter[0], parameter[1]
 		t.Run(toolName+"."+field, func(t *testing.T) {
-			rejected := inputWith(t, base[toolName], field, "2.0")
+			rejected := inputWith(t, base[toolName], field, aboveRangeLiteral())
 			respType, code, message, handlerRan := h.call(t, toolName, rejected)
 			if respType != "error" || code != api.ErrInvalidParams {
-				t.Fatalf("2.0: want %q, got type=%q code=%q message=%q", api.ErrInvalidParams, respType, code, message)
+				t.Fatalf("越界值: want %q, got type=%q code=%q message=%q", api.ErrInvalidParams, respType, code, message)
 			}
 			if handlerRan {
-				t.Fatal("2.0: handler ran even though params were rejected")
+				t.Fatal("越界值: handler ran even though params were rejected")
+			}
+
+			converted := inputWith(t, base[toolName], field, "2.0")
+			respType, code, message, handlerRan = h.call(t, toolName, converted)
+			if respType != "result" {
+				t.Fatalf("2.0: want result, got type=%q code=%q message=%q", respType, code, message)
+			}
+			if !handlerRan {
+				t.Fatal("2.0: handler did not run")
+			}
+			if _, received := h.probeState(); !strings.Contains(received, `"`+field+`":2`) {
+				t.Fatalf("2.0: handler received %q, want %q", received, `"`+field+`":2`)
 			}
 
 			accepted := inputWith(t, base[toolName], field, "2")
@@ -485,7 +501,7 @@ func TestValidation_ReusableAfterErrorAndConcurrent(t *testing.T) {
 	h := newToolHarness(t)
 
 	// 先制造一次失败，再发合法请求，确认服务没有进入异常状态。
-	if respType, code, message, _ := h.call(t, "list_dir", `{"dir_path":".","depth":2.0}`); respType != "error" || code != api.ErrInvalidParams {
+	if respType, code, message, _ := h.call(t, "list_dir", `{"dir_path":".","depth":2.5}`); respType != "error" || code != api.ErrInvalidParams {
 		t.Fatalf("first error request: got type=%q code=%q message=%q", respType, code, message)
 	}
 	if respType, code, message, _ := h.call(t, "list_dir", `{"dir_path":".","depth":2}`); respType != "result" {
@@ -504,7 +520,7 @@ func TestValidation_ReusableAfterErrorAndConcurrent(t *testing.T) {
 			input := `{"dir_path":".","depth":2}`
 			wantType := "result"
 			if index%2 == 0 {
-				input = `{"dir_path":".","depth":2.0}`
+				input = `{"dir_path":".","depth":2.5}`
 				wantType = "error"
 			}
 

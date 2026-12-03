@@ -43,12 +43,12 @@ var ReadFileSchema = api.ToolDefinition{
 			"start_line": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Optional: The 1-based line number to start reading from. Defaults to 1. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Optional: The 1-based line number to start reading from. Defaults to 1. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"end_line": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Optional: The 1-based line number to end reading at (inclusive). Defaults to the end of the file or 500 lines. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Optional: The 1-based line number to end reading at (inclusive). Defaults to the end of the file or 500 lines. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"encoding": map[string]interface{}{
 				"type":        []interface{}{"string", "null"},

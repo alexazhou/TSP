@@ -70,7 +70,7 @@ var ExecuteBashSchema = api.ToolDefinition{
 			"task_timeout": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Optional: Timeout in seconds (default 180s). When the command exceeds this timeout, the action taken depends on 'timeout_action'. Set to 0 to use the default timeout. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
+				"description":           "Optional: Timeout in seconds (default 180s). When the command exceeds this timeout, the action taken depends on 'timeout_action'. Set to 0 to use the default timeout. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"timeout_action": map[string]interface{}{
 				"type": []interface{}{"string", "null"},

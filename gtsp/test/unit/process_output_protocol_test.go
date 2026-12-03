@@ -675,8 +675,12 @@ func TestProcessOutputSchemaAndDescription(t *testing.T) {
 		if spec == nil {
 			t.Fatalf("parameter %q has no spec", name)
 		}
-		if spec["type"] != "integer" {
-			t.Errorf("%s type = %v, want integer", name, spec["type"])
+		if !schemaDeclaresInteger(spec["type"]) {
+			t.Errorf("%s type = %v, want integer (optionally integer|null)", name, spec["type"])
+		}
+		// 整数字段必须带严格整数标记：标准 schema 接受 2.0 / 2e0，只有插件能拦住。
+		if spec[api.StrictIntegerKeyword] != true {
+			t.Errorf("%s %s = %v, want true", name, api.StrictIntegerKeyword, spec[api.StrictIntegerKeyword])
 		}
 		if wantMin != nil && spec["minimum"] != wantMin {
 			t.Errorf("%s minimum = %v, want %v", name, spec["minimum"], wantMin)

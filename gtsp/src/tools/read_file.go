@@ -1,11 +1,11 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"io"
 	"os"
 	"unicode/utf8"
@@ -41,15 +41,17 @@ var ReadFileSchema = api.ToolDefinition{
 				"description": "The path to the file to read.",
 			},
 			"start_line": map[string]interface{}{
-				"type":        "integer",
-				"description": "Optional: The 1-based line number to start reading from. Defaults to 1.",
+				"type":                  []interface{}{"integer", "null"},
+				"x-gtsp-strict-integer": true,
+				"description":           "Optional: The 1-based line number to start reading from. Defaults to 1. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
 			},
 			"end_line": map[string]interface{}{
-				"type":        "integer",
-				"description": "Optional: The 1-based line number to end reading at (inclusive). Defaults to the end of the file or 500 lines.",
+				"type":                  []interface{}{"integer", "null"},
+				"x-gtsp-strict-integer": true,
+				"description":           "Optional: The 1-based line number to end reading at (inclusive). Defaults to the end of the file or 500 lines. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
 			},
 			"encoding": map[string]interface{}{
-				"type":        "string",
+				"type":        []interface{}{"string", "null"},
 				"description": "Optional: The file encoding to use. Defaults to utf-8.",
 			},
 		},
@@ -231,7 +233,7 @@ func isBinary(data []byte) bool {
 	}
 	// Check UTF-8 validity
 	if !utf8.Valid(data) {
-		// Some invalid UTF-8 is fine for text files (e.g. mixed encodings), 
+		// Some invalid UTF-8 is fine for text files (e.g. mixed encodings),
 		// but if a large portion is invalid, it's likely binary.
 		invalidCount := 0
 		for len(data) > 0 {

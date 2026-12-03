@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
 // HandlerFunc defines the signature for request handlers
@@ -18,17 +20,19 @@ type HandlerFunc func(session Session, params json.RawMessage) (interface{}, err
 
 // Dispatcher routes requests to handlers and supports multiple clients (stdio, ws)
 type Dispatcher struct {
-	handlers     map[string]HandlerFunc
-	schemas      map[string]ToolDefinition
-	toolOrder    []string // 保存注册顺序
+	handlers   map[string]HandlerFunc
+	schemas    map[string]ToolDefinition
+	validators map[string]*jsonschema.Schema // 注册时编译好的输入 schema，验证期间可并发复用
+	toolOrder  []string                      // 保存注册顺序
 }
 
 // NewDispatcher creates a new RPC dispatcher
 func NewDispatcher() *Dispatcher {
 	return &Dispatcher{
-		handlers:  make(map[string]HandlerFunc),
-		schemas:   make(map[string]ToolDefinition),
-		toolOrder: []string{},
+		handlers:   make(map[string]HandlerFunc),
+		schemas:    make(map[string]ToolDefinition),
+		validators: make(map[string]*jsonschema.Schema),
+		toolOrder:  []string{},
 	}
 }
 
@@ -37,11 +41,25 @@ func (d *Dispatcher) Register(toolName string, handler HandlerFunc) {
 	d.handlers[toolName] = handler
 }
 
-// RegisterWithSchema adds a new handler and its JSON schema for a specific tool
-func (d *Dispatcher) RegisterWithSchema(toolName string, handler HandlerFunc, schema ToolDefinition) {
+// RegisterWithSchema adds a new handler and its JSON schema for a specific tool.
+//
+// The input schema is compiled here, once, so that requests only pay for validation.
+// A schema that cannot be compiled (invalid schema, or a misconfigured
+// x-gtsp-strict-integer) returns an error instead of silently skipping validation;
+// callers are expected to treat it as a startup failure.
+func (d *Dispatcher) RegisterWithSchema(toolName string, handler HandlerFunc, schema ToolDefinition) error {
+	validator, err := compileToolValidator(toolName, schema.InputSchema)
+	if err != nil {
+		return err
+	}
+
 	d.handlers[toolName] = handler
 	d.schemas[toolName] = schema
+	if validator != nil {
+		d.validators[toolName] = validator
+	}
 	d.toolOrder = append(d.toolOrder, toolName)
+	return nil
 }
 
 // GetSchemas returns all registered tool schemas
@@ -124,9 +142,11 @@ func (d *Dispatcher) HandleRequest(session Session, client Client, data []byte) 
 			return
 		}
 
-		// Validate params against schema
-		if schema, ok := d.schemas[req.Tool]; ok {
-			if err := d.validateParams(schema, req.Input); err != nil {
+		// Validate params against the compiled schema before the handler runs.
+		// Tools registered without a schema have no validator and keep the old
+		// pass-through behaviour.
+		if validator, ok := d.validators[req.Tool]; ok {
+			if err := validateInputAgainstSchema(validator, req.Input); err != nil {
 				id := req.ID
 				d.SendError(session, client, &id, ErrInvalidParams, err.Error())
 				return
@@ -149,68 +169,6 @@ func (d *Dispatcher) HandleRequest(session Session, client Client, data []byte) 
 		id := req.ID
 		d.SendError(session, client, &id, ErrParseError, fmt.Sprintf("unknown method: %s", req.Method))
 	}
-}
-
-// validateParams validates raw JSON params against the tool's input schema.
-// It checks that all required fields are present and that no unknown fields
-// are included (since all schemas use additionalProperties: false).
-func (d *Dispatcher) validateParams(schema ToolDefinition, raw json.RawMessage) error {
-	var params map[string]interface{}
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return fmt.Errorf("invalid params: %v", err)
-	}
-
-	inputSchema, ok := schema.InputSchema.(map[string]interface{})
-	if !ok {
-		return nil // no schema to validate against
-	}
-
-	// Check additionalProperties
-	propsRaw, hasProps := inputSchema["properties"]
-	additionalProps, _ := inputSchema["additionalProperties"].(bool)
-
-	var knownProps map[string]bool
-	if hasProps {
-		propsMap, ok := propsRaw.(map[string]interface{})
-		if ok {
-			knownProps = make(map[string]bool, len(propsMap))
-			for k := range propsMap {
-				knownProps[k] = true
-			}
-		}
-	}
-
-	// If additionalProperties is false, reject unknown fields
-	if !additionalProps && knownProps != nil {
-		for k := range params {
-			if !knownProps[k] {
-				return fmt.Errorf("unknown parameter: %q", k)
-			}
-		}
-	}
-
-	// Check required fields
-	if requiredRaw, ok := inputSchema["required"]; ok {
-		// required can be []string or []interface{} depending on how the schema was constructed
-		var requiredNames []string
-		switch v := requiredRaw.(type) {
-		case []interface{}:
-			for _, r := range v {
-				if name, ok := r.(string); ok {
-					requiredNames = append(requiredNames, name)
-				}
-			}
-		case []string:
-			requiredNames = v
-		}
-		for _, name := range requiredNames {
-			if _, found := params[name]; !found {
-				return fmt.Errorf("missing required parameter: %q", name)
-			}
-		}
-	}
-
-	return nil
 }
 
 func (d *Dispatcher) handleInitialize(session Session, client Client, req Request) {

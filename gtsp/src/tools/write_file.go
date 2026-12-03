@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"os"
 	"path/filepath"
 )
@@ -37,7 +37,7 @@ var WriteFileSchema = api.ToolDefinition{
 				"description": "The complete content to write. Provide the full file; do not use placeholders.",
 			},
 			"encoding": map[string]interface{}{
-				"type":        "string",
+				"type":        []interface{}{"string", "null"},
 				"description": "Optional: The file encoding to use. Defaults to utf-8.",
 			},
 		},

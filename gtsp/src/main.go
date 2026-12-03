@@ -174,7 +174,10 @@ func main() {
 	initialSession.SetNetworkAllowed(true)
 
 	dispatcher := api.NewDispatcher()
-	tools.RegisterAll(dispatcher)
+	if err := tools.RegisterAll(dispatcher); err != nil {
+		fmt.Fprintf(os.Stderr, "Error registering tools: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Apply max-image-size limit for read_image tool
 	tools.SetMaxImageSize(*maxImageSize)

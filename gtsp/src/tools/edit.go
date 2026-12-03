@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"os"
 	"strings"
 )
@@ -44,11 +44,11 @@ var EditSchema = api.ToolDefinition{
 				"description": "The exact literal text to replace 'old_string' with.",
 			},
 			"allow_multiple": map[string]interface{}{
-				"type":        "boolean",
+				"type":        []interface{}{"boolean", "null"},
 				"description": "Optional: If true, replace all occurrences of 'old_string'. Defaults to false.",
 			},
 			"instruction": map[string]interface{}{
-				"type":        "string",
+				"type":        []interface{}{"string", "null"},
 				"description": "Optional: A brief description of the change.",
 			},
 		},

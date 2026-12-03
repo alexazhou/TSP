@@ -68,16 +68,19 @@ var ExecuteBashSchema = api.ToolDefinition{
 				"description": ShellCommandDescription(),
 			},
 			"task_timeout": map[string]interface{}{
-				"type":        "integer",
-				"description": "Optional: Timeout in seconds (default 180s). When the command exceeds this timeout, the action taken depends on 'timeout_action'. Set to 0 to use the default timeout.",
+				"type":                  []interface{}{"integer", "null"},
+				"x-gtsp-strict-integer": true,
+				"description":           "Optional: Timeout in seconds (default 180s). When the command exceeds this timeout, the action taken depends on 'timeout_action'. Set to 0 to use the default timeout. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
 			},
 			"timeout_action": map[string]interface{}{
-				"type":        "string",
-				"enum":        []string{"background", "kill"},
+				"type": []interface{}{"string", "null"},
+				// enum 里显式保留 null：该字段传 null 时 handler 取零值 ""（等同省略，
+				// 走 background 默认），与 type 的可空声明保持一致；否则 null 会被 enum 单独拒掉。
+				"enum":        []interface{}{"background", "kill", nil},
 				"description": "Optional: Action to take when task_timeout expires. 'background' (default) promotes the process to background and returns a process_id. 'kill' terminates the process and returns partial output.",
 			},
 			"run_in_background": map[string]interface{}{
-				"type": "boolean",
+				"type": []interface{}{"boolean", "null"},
 				// 这里不能说「等价于 task_timeout=0 + timeout_action=background」：
 				// task_timeout<=0 在代码里会被改成默认 180s（见 handler），命令要跑满
 				// 180s 才提升。实测 `{"command":"sleep 3","task_timeout":0,
@@ -86,7 +89,7 @@ var ExecuteBashSchema = api.ToolDefinition{
 				"description": "Optional: Start the process immediately in the background and return a process_id right away, without waiting. Unlike setting task_timeout=0 (which falls back to the default 180s and only promotes to background if the command is still running then), this never blocks. Defaults to false.",
 			},
 			"description": map[string]interface{}{
-				"type":        "string",
+				"type":        []interface{}{"string", "null"},
 				"description": "Optional: A brief description of the command's purpose.",
 			},
 		},

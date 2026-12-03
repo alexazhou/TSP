@@ -3,8 +3,8 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/bmatcuk/doublestar/v4"
 	"gTSP/src/api"
+	"github.com/bmatcuk/doublestar/v4"
 	"os"
 	"path/filepath"
 	"sort"
@@ -37,11 +37,11 @@ var GlobSchema = api.ToolDefinition{
 				"description": "The glob pattern to match against (e.g., 'src/**/*.go').",
 			},
 			"path": map[string]interface{}{
-				"type":        "string",
+				"type":        []interface{}{"string", "null"},
 				"description": "The directory to search in. If not specified, the current working directory will be used. Returned matches are relative to this directory. IMPORTANT: Omit this field to use the default directory. DO NOT enter \"undefined\" or \"null\" - simply omit it for the default behavior. Must be a valid directory path if provided.",
 			},
 			"case_sensitive": map[string]interface{}{
-				"type":        "boolean",
+				"type":        []interface{}{"boolean", "null"},
 				"description": "Optional: Whether the glob search should be case-sensitive. Defaults to false.",
 			},
 		},
@@ -49,7 +49,6 @@ var GlobSchema = api.ToolDefinition{
 		"additionalProperties": false,
 	},
 }
-
 
 // GlobHandler implements path matching
 func GlobHandler(session api.Session, params json.RawMessage) (interface{}, error) {

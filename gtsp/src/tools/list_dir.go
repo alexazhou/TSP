@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"os"
 	"path/filepath"
 	"time"
@@ -25,29 +25,29 @@ type FileInfo struct {
 	Path    string `json:"path"`
 	Size    int64  `json:"size"`
 	ModTime string `json:"mod_time"`
-	Type    string `json:"type"`   // "file", "dir", "symlink"
+	Type    string `json:"type"`             // "file", "dir", "symlink"
 	Hidden  bool   `json:"hidden,omitempty"` // true if contents are hidden by default ignore rules
 }
 
 // ListDirResult defines output for list_dir
 type ListDirResult struct {
-	Path     string     `json:"dir_path"`
-	Items    []FileInfo `json:"items"`
-	Truncated bool      `json:"truncated,omitempty"` // true if results were limited
+	Path      string     `json:"dir_path"`
+	Items     []FileInfo `json:"items"`
+	Truncated bool       `json:"truncated,omitempty"` // true if results were limited
 }
 
 var defaultIgnoreDirs = map[string]bool{
-	".git":        true,
-	".DS_Store":   true,
-	".mypy_cache": true,
-	"__pycache__": true,
-	".venv":       true,
-	"venv":        true,
+	".git":         true,
+	".DS_Store":    true,
+	".mypy_cache":  true,
+	"__pycache__":  true,
+	".venv":        true,
+	"venv":         true,
 	"node_modules": true,
-	".next":       true,
-	"dist":        true,
-	"build":       true,
-	".cache":      true,
+	".next":        true,
+	"dist":         true,
+	"build":        true,
+	".cache":       true,
 }
 
 var ListDirSchema = api.ToolDefinition{
@@ -62,19 +62,21 @@ var ListDirSchema = api.ToolDefinition{
 				"description": "The path to the directory to list.",
 			},
 			"recursive": map[string]interface{}{
-				"type":        "boolean",
+				"type":        []interface{}{"boolean", "null"},
 				"description": "Whether to list subdirectories recursively. Defaults to false.",
 			},
 			"depth": map[string]interface{}{
-				"type":        "integer",
-				"description": "The maximum recursion depth. 0 means current directory only. Defaults to 0.",
+				"type":                  []interface{}{"integer", "null"},
+				"x-gtsp-strict-integer": true,
+				"description":           "The maximum recursion depth. 0 means current directory only. Defaults to 0. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
 			},
 			"limit": map[string]interface{}{
-				"type":        "integer",
-				"description": "Maximum number of items to return. Defaults to 50. Increase if results are truncated.",
+				"type":                  []interface{}{"integer", "null"},
+				"x-gtsp-strict-integer": true,
+				"description":           "Maximum number of items to return. Defaults to 50. Increase if results are truncated. Use a decimal integer literal such as 2; decimal and exponent notation (2.0, 2e0) are rejected.",
 			},
 			"ignore_patterns": map[string]interface{}{
-				"type": "array",
+				"type": []interface{}{"array", "null"},
 				"items": map[string]interface{}{
 					"type": "string",
 				},

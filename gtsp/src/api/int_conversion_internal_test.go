@@ -339,3 +339,82 @@ func mustRat(t *testing.T, text string) *big.Rat {
 	}
 	return rat
 }
+
+// 预算阈值两侧各取一点：阈值内必须继续精确判断（不误伤合法输入），阈值外必须提前拒绝。
+//
+// 阈值不是文档给的数，是本阶段自定的止损线，所以两侧都要有判据钉住：
+//   - 文本长度 4096 / 4097（单个数十年文本的字符数）
+//   - 指数绝对值 1024 / 1025
+func TestBudgetThresholds_BothSides(t *testing.T) {
+	literalAtLimit := strings.Repeat("9", maxNumberTextLength)     // 4096 位十进制整数字面量
+	literalOverLimit := strings.Repeat("9", maxNumberTextLength+1) // 4097 位
+
+	cases := []struct {
+		name    string
+		text    string
+		wantErr bool
+	}{
+		{"text-length-at-limit", literalAtLimit, false},
+		{"text-length-over-limit", literalOverLimit, true},
+		{"exponent-positive-at-limit", "1e1024", false},
+		{"exponent-positive-over-limit", "1e1025", true},
+		{"exponent-negative-at-limit", "1e-1024", false},
+		{"exponent-negative-over-limit", "1e-1025", true},
+		{"negative-sign-at-limit", "-1e1024", false},
+		{"negative-sign-over-limit", "-1e1025", true},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			// convertElement 是请求期的真正入口：文本长度预算在这里判。
+			start := time.Now()
+			result, converted, err := convertElement(json.Number(testCase.text), "depth")
+			elapsed := time.Since(start)
+
+			switch {
+			case testCase.wantErr && err == nil:
+				t.Fatalf("convertElement(<%d chars>): want a budget error, got converted=%v literal=%q",
+					len(testCase.text), converted, truncateRenderedValue(result.conversion.after))
+			case !testCase.wantErr && err != nil:
+				t.Fatalf("convertElement(<%d chars>): want no error, got %v", len(testCase.text), err)
+			}
+			if elapsed > budgetTimeLimit {
+				t.Fatalf("convertElement(<%d chars>) took %v, want under %v", len(testCase.text), elapsed, budgetTimeLimit)
+			}
+			// 阈值内但越界：不转换，交给严格规则拒（预算判定与范围判定是两件事）。
+			if !testCase.wantErr && converted {
+				t.Fatalf("convertElement(<%d chars>) converted to %q: 超过 Go int 范围的值不应被转换",
+					len(testCase.text), truncateRenderedValue(result.conversion.after))
+			}
+		})
+	}
+}
+
+// 预算检查必须先于标准校验：超预算的输入返回的是预算错误，而不是验证器给出的
+// type / 严格整数错误——这证明请求根本没进入可能展开指数的标准校验运算。
+func TestPrepareInput_BudgetRunsBeforeSchemaValidation(t *testing.T) {
+	compiled, err := compileToolValidator("budget_probe", map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"depth": map[string]interface{}{"type": "integer", StrictIntegerKeyword: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("compile schema: %v", err)
+	}
+	if compiled == nil {
+		t.Fatal("compileToolValidator returned nil for a valid schema")
+	}
+
+	_, _, err = compiled.prepareInput(json.RawMessage(`{"depth":1e1000000000}`))
+	if err == nil {
+		t.Fatal("want an error for an out-of-budget exponent")
+	}
+	message := err.Error()
+	if !strings.Contains(message, "processing budget") {
+		t.Fatalf("error = %q, want the budget message (预算必须先于标准校验生效)", message)
+	}
+	if strings.Contains(message, "expected") {
+		t.Fatalf("error = %q, want the budget message, not a validation error", message)
+	}
+}

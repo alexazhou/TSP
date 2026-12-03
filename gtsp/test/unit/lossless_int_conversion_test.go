@@ -289,6 +289,11 @@ func TestLosslessConversion_ExtremeExponentRejectedFast(t *testing.T) {
 			if !strings.Contains(message, "depth") {
 				t.Errorf("error message %q does not mention depth", message)
 			}
+			// 必须是「预算」拒绝，而不是验证器给的 type / 严格整数错误：
+			// 这证明预算检查先于标准校验生效（标准校验才会去展开指数）。
+			if !strings.Contains(message, "processing budget") {
+				t.Errorf("error message %q is not the budget rejection (预算必须先于标准校验生效)", message)
+			}
 			if elapsed > timeLimitForBudget {
 				t.Fatalf("%s took %v, want under %v (极端指数必须在预算内拒绝)", value, elapsed, timeLimitForBudget)
 			}
@@ -532,4 +537,63 @@ func TestLosslessConversion_RespectsTargetIntSize(t *testing.T) {
 	if handlerRan {
 		t.Fatal("handler ran even though the value is out of int32 range")
 	}
+}
+
+// 预算阈值两侧（RPC 层）：贴着阈值内侧的输入照常进入标准校验，外侧的被预算提前拒。
+//
+// 阈值不是文档给的数，是本阶段自定的止损线，所以两侧都要有用例钉住，
+// 免得后来人调阈值时只看到一侧变红。
+func TestLosslessConversion_BudgetThresholdsAtRPCLevel(t *testing.T) {
+	h := newToolHarness(t)
+
+	atTextLimit := strings.Repeat("9", 4096)   // 4096 个字符：内侧
+	overTextLimit := strings.Repeat("9", 4097) // 4097 个字符：外侧
+
+	cases := []struct {
+		name       string
+		value      string
+		wantBudget bool
+		wantInMsg  string
+	}{
+		// 内侧：进入标准校验，被严格整数规则拒（越界且写法合法）
+		{"text-length-at-limit", atTextLimit, false, "decimal integer literal"},
+		// 外侧：预算提前拒绝
+		{"text-length-over-limit", overTextLimit, true, "processing budget"},
+		// 指数绝对值 1024 内侧：进入标准校验
+		{"exponent-at-limit", "1e1024", false, "decimal integer literal"},
+		// 指数绝对值 1025 外侧：预算拒绝
+		{"exponent-over-limit", "1e1025", true, "processing budget"},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			start := time.Now()
+			respType, code, message, handlerRan := h.call(t, "list_dir", `{"dir_path":".","depth":`+testCase.value+`}`)
+			elapsed := time.Since(start)
+
+			if respType != "error" || code != api.ErrInvalidParams {
+				t.Fatalf("want %q, got type=%q code=%q message=%q", api.ErrInvalidParams, respType, code, message)
+			}
+			if handlerRan {
+				t.Fatal("handler ran even though params were rejected")
+			}
+			if !strings.Contains(message, testCase.wantInMsg) {
+				t.Fatalf("error message %q is missing %q", truncateForTest(message), testCase.wantInMsg)
+			}
+			if testCase.wantBudget && strings.Contains(message, "invalid parameter \"depth\": expected") {
+				t.Fatalf("error message %q looks like a validation error, want the budget rejection", truncateForTest(message))
+			}
+			if elapsed > timeLimitForBudget {
+				t.Fatalf("took %v, want under %v", elapsed, timeLimitForBudget)
+			}
+		})
+	}
+}
+
+// truncateForTest 让超长错误文本在失败信息里可读。
+func truncateForTest(s string) string {
+	if len(s) <= 160 {
+		return s
+	}
+	return s[:160] + "...[truncated]"
 }

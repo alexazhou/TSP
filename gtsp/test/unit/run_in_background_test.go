@@ -17,6 +17,7 @@ import (
 //   - task_timeout=0 在 handler 里被改成默认 180s，命令跑完了就直接返回同步结果，
 //     根本走不到 timeout_action；
 //   - 只有「跑满 timeout 仍未完成」才会提升为后台。
+//
 // 于是照着描述写 task_timeout:0 的人会意外阻塞（本测试用 sleep 3 卡 3 秒），
 // 而且拿到的是 ExecuteBashResult 不是 process_id。
 //

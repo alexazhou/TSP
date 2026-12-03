@@ -26,7 +26,7 @@ var (
 const (
 	jobInfoBasicProcessIdList       = 3
 	jobInfoExtendedLimitInformation = 9
-	jobObjectLimitKillOnJobClose      = 0x00002000
+	jobObjectLimitKillOnJobClose    = 0x00002000
 
 	processSetQuota  = 0x0100
 	processTerminate = 0x0001
@@ -73,16 +73,16 @@ type jobObjectBasicProcessIdListHeader struct {
 }
 
 type processEntry32W struct {
-	Size              uint32
-	CntUsage          uint32
-	ProcessID         uint32
-	DefaultHeapID     uintptr
-	ModuleID          uint32
-	CntThreads        uint32
-	ParentProcessID   uint32
-	PriClassBase      int32
-	Flags             uint32
-	ExeFile           [maxPath]uint16
+	Size            uint32
+	CntUsage        uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	CntThreads      uint32
+	ParentProcessID uint32
+	PriClassBase    int32
+	Flags           uint32
+	ExeFile         [maxPath]uint16
 }
 
 // ProcessTreeHandle tracks a Windows Job Object for tree-level probing and cleanup.

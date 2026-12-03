@@ -1,11 +1,11 @@
 package unit_test
 
 import (
-	"gTSP/src/api"
-	"gTSP/src/tools"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"gTSP/src/api"
+	"gTSP/src/tools"
 	"image"
 	"image/color"
 	"image/gif"

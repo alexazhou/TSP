@@ -9,25 +9,25 @@ type ErrorCode = string
 
 const (
 	// Protocol errors
-	ErrParseError      ErrorCode = "protocol/parse_error"
-	ErrToolNotFound    ErrorCode = "protocol/tool_not_found"
-	ErrInvalidParams   ErrorCode = "protocol/invalid_params"
-	ErrNotInitialized  ErrorCode = "protocol/not_initialized"
-	ErrShuttingDown    ErrorCode = "protocol/shutting_down"
+	ErrParseError     ErrorCode = "protocol/parse_error"
+	ErrToolNotFound   ErrorCode = "protocol/tool_not_found"
+	ErrInvalidParams  ErrorCode = "protocol/invalid_params"
+	ErrNotInitialized ErrorCode = "protocol/not_initialized"
+	ErrShuttingDown   ErrorCode = "protocol/shutting_down"
 
 	// Security errors
-	ErrUnauthorized    ErrorCode = "security/unauthorized"
-	ErrSandboxDenied   ErrorCode = "security/sandbox_denied"
-	ErrOSDenied        ErrorCode = "security/os_denied"
+	ErrUnauthorized  ErrorCode = "security/unauthorized"
+	ErrSandboxDenied ErrorCode = "security/sandbox_denied"
+	ErrOSDenied      ErrorCode = "security/os_denied"
 
 	// Execution errors
-	ErrExecTimeout     ErrorCode = "exec/timeout"
+	ErrExecTimeout ErrorCode = "exec/timeout"
 
 	// Resource errors
-	ErrNotFound        ErrorCode = "resource/not_found"
+	ErrNotFound ErrorCode = "resource/not_found"
 
 	// Server errors
-	ErrInternalError   ErrorCode = "server/internal_error"
+	ErrInternalError ErrorCode = "server/internal_error"
 )
 
 // TSPError is a structured error with a typed error code
@@ -95,7 +95,6 @@ type InitializeResult struct {
 	} `json:"capabilities"`
 	Workdir string `json:"workdir"`
 }
-
 
 // ToolDefinition represents a standardized tool schema for LLM registration
 type ToolDefinition struct {

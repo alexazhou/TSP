@@ -1,9 +1,9 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"gTSP/src/api"
 	"gTSP/src/tools"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"

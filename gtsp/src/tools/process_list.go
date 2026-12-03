@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"time"
 )
 
@@ -25,10 +25,10 @@ var ProcessListSchema = api.ToolDefinition{
 	Name:        "process_list",
 	Description: "- Lists all currently running background processes started by execute_bash\n- Returns process_id, command, running_time, and status for each process\n- Use this to check what background processes are active before calling process_output or process_stop",
 	InputSchema: map[string]interface{}{
-		"$schema":             "https://json-schema.org/draft/2020-12/schema",
-		"type":                "object",
-		"properties":          map[string]interface{}{},
-		"required":            []string{},
+		"$schema":              "https://json-schema.org/draft/2020-12/schema",
+		"type":                 "object",
+		"properties":           map[string]interface{}{},
+		"required":             []string{},
 		"additionalProperties": false,
 	},
 }

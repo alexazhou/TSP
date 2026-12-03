@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"time"
 )
 

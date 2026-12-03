@@ -1,9 +1,9 @@
 package integration_test
 
 import (
-	"gTSP/src/api"
 	"bytes"
 	"encoding/json"
+	"gTSP/src/api"
 	"strings"
 	"testing"
 )

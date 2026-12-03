@@ -1,11 +1,11 @@
 package tools
 
 import (
-	"gTSP/src/api"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"gTSP/src/api"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"

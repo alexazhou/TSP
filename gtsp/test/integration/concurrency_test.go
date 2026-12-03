@@ -1,10 +1,10 @@
 package integration_test
 
 import (
-	"gTSP/src/api"
-	"gTSP/src/tools"
 	"bytes"
 	"encoding/json"
+	"gTSP/src/api"
+	"gTSP/src/tools"
 	"io"
 	"strings"
 	"testing"

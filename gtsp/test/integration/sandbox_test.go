@@ -1,9 +1,9 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"gTSP/src/api"
 	"gTSP/src/tools"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,7 +28,7 @@ func TestSandbox_PathValidation(t *testing.T) {
 	// 1. Valid path inside workspace
 	validFile := "file.txt"
 	expectedAbs := filepath.Join(tmpDir, validFile)
-	
+
 	abs, err := api.ValidatePath(validFile)
 	if err != nil {
 		t.Errorf("Expected valid path for %s, got error: %v", validFile, err)
@@ -93,34 +93,34 @@ func TestSandbox_SessionRules(t *testing.T) {
 	api.SetSandboxEnabled(true)
 
 	api.SetWorkdirRoot(tmpDir)
-	
+
 	session := api.NewSession()
 	session.SetInitialized(true)
-	
+
 	// Set rule: allow only "allowed_dir"
 	allowedPath := filepath.Join(tmpDir, "allowed_dir")
 	os.MkdirAll(allowedPath, 0755)
-	
+
 	rule := api.PathRule{Action: "allow", Path: allowedPath}
 	session.SetPathRules(
 		[]api.PathRule{rule},
 		[]api.PathRule{rule},
 	)
-	
+
 	// 1. Access allowed path
 	filePath := filepath.Join(allowedPath, "test.txt")
 	os.WriteFile(filePath, []byte("hello"), 0644)
-	
+
 	params := json.RawMessage(`{"file_path": "allowed_dir/test.txt"}`)
 	_, err := tools.ReadFileHandler(session, params)
 	if err != nil {
 		t.Errorf("Expected access allowed to %s, got error: %v", filePath, err)
 	}
-	
+
 	// 2. Access denied path (inside workdirRoot but not in allow rules)
 	deniedPath := filepath.Join(tmpDir, "denied.txt")
 	os.WriteFile(deniedPath, []byte("secret"), 0644)
-	
+
 	params = json.RawMessage(`{"file_path": "denied.txt"}`)
 	_, err = tools.ReadFileHandler(session, params)
 	if err == nil {

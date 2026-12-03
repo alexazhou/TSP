@@ -25,17 +25,9 @@ import (
 )
 
 const (
-	// maxNumberTextLength 是单个数字文本的处理预算（字符数）。
-	// Go int 最多 20 个字符，任何超过这个规模的字面量都不可能无损转换；设上限是为了
-	// 不把巨量数字送进标准验证器——实测阶段一收到 depth:1e100000000 时，标准校验的
-	// integer 判定会用 big.Rat 展开指数，请求 goroutine 卡死 30s 以上仍未返回。
-	maxNumberTextLength = 4096
-
-	// maxExponentMagnitude 是指数绝对值的预算。int64 的可表示范围只到 1e19，
-	// 指数绝对值超过该预算的数一定无法无损转换。
-	maxExponentMagnitude = 1024
-
 	// maxConvertedDigits 是转换结果允许的最大位数（同样远超 int 的 20 位）。
+	// 数字文本长度与指数幅度的预算在 number_budget.go（解码层），本层只保留这一道
+	// 「生成字面量之前的长度闸」。
 	maxConvertedDigits = 1024
 )
 
@@ -250,7 +242,8 @@ func convertElement(value interface{}, path string) (conversionResult, bool, err
 
 	text := number.String()
 
-	// 预算检查先于一切运算：超长文本连 isDecimalIntegerLiteral 都不必跑。
+	// 预算检查是第二道防线：解码层（checkNumberBudget）已经在任何请求进入校验前
+	// 拦掉超长文本与极端指数，这里的判断只对「直接调用本层」的内部调用者起作用。
 	if len(text) > maxNumberTextLength {
 		return conversionResult{}, false, budgetExceeded(path, text)
 	}
@@ -273,13 +266,6 @@ func convertElement(value interface{}, path string) (conversionResult, bool, err
 		replacement: json.Number(literal),
 		conversion:  conversion{path: path, before: text, after: literal},
 	}, true, nil
-}
-
-// budgetExceeded 报告「该数字超出无损转换的处理预算」。
-// 这是给调用方的拒绝理由，而不是内部细节：不再往下算，也就不可能挂住或崩掉请求。
-func budgetExceeded(path, text string) error {
-	return fmt.Errorf("invalid parameter %q: number %s exceeds the processing budget for lossless integer conversion",
-		path, truncateRenderedValue(text))
 }
 
 // exactIntegerLiteral 判断一个 JSON 数字文本的数学值是否为整数，并给出等值的十进制

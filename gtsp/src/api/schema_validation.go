@@ -173,6 +173,13 @@ func (t *compiledTool) prepareInput(raw json.RawMessage) (json.RawMessage, []con
 		return nil, nil, errors.New("invalid params: unexpected trailing data after JSON value")
 	}
 
+	// 数字处理预算：在**任何** schema 校验与转换之前，先把每个 json.Number 的原始文本
+	// 过一遍（number_budget.go）。这里不看字段类型/标记/分支，也不展开指数——标准校验
+	// 遇到极端指数会展开成巨大数字（甚至 panic），必须在进入校验前拦掉。
+	if err := checkNumberBudget(input); err != nil {
+		return nil, nil, err
+	}
+
 	// 转换在副本上进行：原始 input 仍保持收到的样子，供错误文本展示实际值。
 	candidate := input
 	var conversions []conversion

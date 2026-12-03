@@ -35,7 +35,7 @@ All tools return an [Error Response](../Protocol.md#26-error-response) on failur
 | File not found | `file not found: <path>` |
 | Path is a directory | `path is a directory: <path>` |
 | File is binary | `file appears to be binary and cannot be read as text` |
-| Invalid parameters | `invalid params: <details>` |
+| Parameter validation failed | `invalid parameter "<path>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
 ### Schema Format
 
@@ -44,3 +44,18 @@ The `input_schema` of each tool follows [JSON Schema draft 2020-12](https://json
 ```sh
 ./gtsp schema
 ```
+
+### Type Notation in This Reference
+
+The tables below describe types in prose, not as raw JSON Schema. Two conventions matter:
+
+- `integer | null`, `string | null`, … — the actual schema declares a type union `["integer","null"]`. For **parameters** this means the field is optional and may be sent as `null` (equivalent to omitting it); for **results** it means the value may be `null` in the stated conditions.
+- `string[]` — a JSON array of strings.
+
+### Integer Parameters
+
+Integer parameters carry the gtsp extension keyword `"x-gtsp-strict-integer": true` (an extension, ignored by standard validators), which guarantees that the handler receives a decimal integer literal within the platform `int` range. An equal value written as a decimal or exponent form is **converted losslessly before validation** — `2.0`, `2.000` and `2e0` reach the handler as `2`, and `1.5e1` as `15` — while non-integral (`2.5`, `2.0000000000000001`), non-numeric (`"2"`, `true`) and out-of-range values are rejected with `protocol/invalid_params`. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation) for the exact rules and error texts.
+
+### Number Processing Budget
+
+Before schema validation, every JSON number in `input` is checked against a processing budget: **literal length ≤ 4096 characters** and **|exponent| ≤ 1024**. Exceeding either rejects the request with `protocol/invalid_params` and the tool does not run. This applies to all numbers regardless of field type or position (plain field, `anyOf`/`oneOf` branch, array element). Ordinary notation such as `1e3` or `2.5e-3` is unaffected; only inputs that cannot be processed in bounded time (e.g. `1e1000000000`) are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).

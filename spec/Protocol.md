@@ -23,6 +23,7 @@
 4. [Tool API](#4-tool-api)
    - 4.1 [Tool Definition](#41-tool-definition)
    - 4.2 [Tool Invocation](#42-tool-invocation)
+   - 4.2.1 [Parameter Validation](#421-parameter-validation)
    - 4.3 [Concurrency](#43-concurrency)
    - 4.4 [Long-running Processes](#44-long-running-processes)
 5. [Security Model](#5-security-model)
@@ -340,6 +341,51 @@ Client                                          Server
 ```
 
 The full input and result schema for each built-in tool is in the [Built-in Tools Reference](./tools/README.md).
+
+### 4.2.1 Parameter Validation
+
+Every tool request's `input` is validated against the tool's `input_schema` **before** the tool handler runs. A request that fails validation is rejected with `protocol/invalid_params` and the handler is never executed. The message locates the offending field:
+
+| Situation | Error message (verbatim shape) |
+|---|---|
+| Required field missing | `missing required parameter "dir_path"` |
+| Field not declared in the schema | `unknown parameter "passthrough"` |
+| Wrong JSON type | `invalid parameter "depth": expected integer or null, but got string; received "2"` |
+| Non-integral value on an integer field | `invalid parameter "depth": expected integer or null, but got number; received 2.5` |
+| Integer literal outside the platform `int` range | `invalid parameter "depth": expected a decimal integer literal within Go int range; received 9223372036854775808` |
+| Number beyond the processing budget | `invalid parameter "depth": number 1e1000000000 exceeds the processing budget` |
+
+If several constraints fail at once, the response reports a single, deterministic one (sorted by field location), so retrying the same input always yields the same message.
+
+#### Nullable and optional parameters
+
+Optional parameters are declared as a nullable type union, e.g. `"type": ["integer", "null"]`. Passing such a field explicitly as `null` is equivalent to omitting it — both mean "not provided". In the per-tool tables under [Built-in Tools Reference](./tools/README.md), the type column writes this as `integer | null`.
+
+#### Integer parameters and `x-gtsp-strict-integer`
+
+Integer parameters carry the gtsp extension keyword `"x-gtsp-strict-integer": true`. It is a **gtsp extension**: it is not part of JSON Schema draft 2020-12, so standard validators ignore it, and the schema remains usable with third-party tool-registration APIs.
+
+What it guarantees:
+
+- The value that reaches the tool handler is a **decimal integer literal** (e.g. `2`, `-17`) that fits the platform `int` of the server binary. JSON Schema's own notion of "integer" is mathematical, which is wider than what a typed handler can accept — this keyword closes that gap.
+- **Equal values written differently are converted losslessly before validation.** `2.0`, `2.000` and `2e0` all become `2`; `1.5e1` becomes `15`; `-0.0` becomes `0`. The conversion is exact — decimal-text arithmetic, no binary floating point — and the handler receives the converted integer, not the original text. What decides acceptance is whether the value *is* mathematically an integer, not whether it is *written* like one.
+- Values that are not exactly integral, are not JSON numbers, or fall outside `int` range are **rejected** with `protocol/invalid_params`: `2.5`, `2.0000000000000001`, `"2"`, `"2.0"`, `true`, and `9223372036854775808` (on a 64-bit server) all fail.
+- Other constraints on the field (`minimum`, `maximum`, `enum`) apply to the converted value.
+
+When a conversion happens the server logs the tool name, the field path, and both the original and the effective number text, so there is an audit trail for a value the client did not literally send.
+
+#### Number processing budget
+
+To bound per-request work, every JSON number in `input` is checked **before** schema validation:
+
+| Limit | Value |
+|---|---|
+| Length of a single number literal | ≤ 4096 characters |
+| Absolute value of a number's exponent | ≤ 1024 |
+
+Exceeding either limit rejects the request with `protocol/invalid_params`; the handler is not executed. The check covers **every** number in the request, regardless of field type, whether the field is an integer parameter, and whether it sits in a plain field, an `anyOf` / `oneOf` branch, or an array element.
+
+Ordinary scientific notation stays valid and unchanged: `1e3`, `2.5e-3`, `2.0`, `2e0` are all within budget and are processed normally. The budget exists so that inputs which cannot be processed in bounded time — e.g. `1e1000000000` — are rejected promptly instead of being expanded.
 
 ### 4.3 Concurrency
 
@@ -845,8 +891,8 @@ interface ToolDefinition {
         "type": "object",
         "properties": {
             "file_path": {"type": "string", "description": "Path to the file to read."},
-            "start_line": {"type": "integer", "description": "1-based line to start from."},
-            "end_line":   {"type": "integer", "description": "1-based line to stop at (inclusive)."}
+            "start_line": {"type": ["integer", "null"], "description": "1-based line to start from.", "x-gtsp-strict-integer": true},
+            "end_line":   {"type": ["integer", "null"], "description": "1-based line to stop at (inclusive).", "x-gtsp-strict-integer": true}
         },
         "required": ["file_path"]
     }

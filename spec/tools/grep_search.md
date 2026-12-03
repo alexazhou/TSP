@@ -37,9 +37,11 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 | `exclude_pattern` | `string` | No | Glob pattern to exclude files (e.g., `"*_test.go"`). *(Currently applied at filename level.)* |
 | `fixed_strings` | `boolean` | No | Treat `pattern` as a literal string (no regex). Default: `false`. |
 | `case_sensitive` | `boolean` | No | Whether the match is case-sensitive. Default: `false` (case-insensitive). |
-| `context` | `integer` | No | Number of lines to include before and after each match. Default: `0`. |
-| `total_max_matches` | `integer` | No | Maximum total matches to return across all files. Default: `100`. |
-| `max_matches_per_file` | `integer` | No | Maximum matches to return per file. Default: `10`. |
+| `context` | `integer` \| `null` | No | Number of lines to include before and after each match. Default: `0`. |
+| `total_max_matches` | `integer` \| `null` | No | Maximum total matches to return across all files. Default: `100`. |
+| `max_matches_per_file` | `integer` \| `null` | No | Maximum matches to return per file. Default: `10`. |
+
+> **Integer parameters** (`integer | null`): an exactly equal decimal or exponent form (`2.0`, `2e0`, `1.5e1`) is converted losslessly before validation and the tool receives the integer; non-integral values (`2.5`) and out-of-range values are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).
 
 **Always skipped directories:** `.git/`, `.hg/`, `.svn/`, `node_modules/`, `__pycache__/`, `.venv/`, `venv/`, `.tox/`, `dist/`, `build/`, `.idea/`, `.vscode/`
 

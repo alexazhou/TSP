@@ -23,6 +23,7 @@
 4. [工具 API](#4-tool-api)
    - 4.1 [工具定义](#41-工具定义)
    - 4.2 [工具调用](#42-工具调用)
+   - 4.2.1 [参数校验](#421-参数校验)
    - 4.3 [并发](#43-并发)
    - 4.4 [长时间运行的进程](#44-长时间运行的进程)
 5. [安全模型](#5-安全模型)
@@ -340,6 +341,51 @@ Client                                          Server
 ```
 
 每个内置工具的完整 input 和 result Schema 见 [内置工具参考](./tools/README.md)。
+
+### 4.2.1 参数校验
+
+每个 tool 请求的 `input` 都会在 handler 执行**之前**用该工具的 `input_schema` 校验。校验不通过返回 `protocol/invalid_params`，handler 不会执行，错误文本会指明是哪个字段：
+
+| 情形 | 错误文本（实际形态） |
+|---|---|
+| 缺少必填字段 | `missing required parameter "dir_path"` |
+| 字段未在 schema 中声明 | `unknown parameter "passthrough"` |
+| JSON 类型不对 | `invalid parameter "depth": expected integer or null, but got string; received "2"` |
+| 整数字段传了非整数 | `invalid parameter "depth": expected integer or null, but got number; received 2.5` |
+| 整数字面量超出平台 `int` 范围 | `invalid parameter "depth": expected a decimal integer literal within Go int range; received 9223372036854775808` |
+| 数字超出处理预算 | `invalid parameter "depth": number 1e1000000000 exceeds the processing budget` |
+
+同时命中多条约束时，只返回**确定的**一条（按字段位置排序），同一输入重试得到的错误文本始终相同。
+
+#### 可空与可选参数
+
+可选参数声明为可空类型联合，例如 `"type": ["integer", "null"]`。把这类字段显式传 `null` 等价于省略不传——两者都表示"未提供"。在 [内置工具参考](./tools/README.md) 的参数表里，类型列写作 `integer | null`。
+
+#### 整数字段与 `x-gtsp-strict-integer`
+
+整数字段带 gtsp 扩展关键字 `"x-gtsp-strict-integer": true`。它是 **gtsp 扩展**：不属于 JSON Schema draft 2020-12，标准验证器会忽略它，因此导出的 schema 仍可直接交给第三方工具注册 API 使用。
+
+它保证：
+
+- 到达 handler 的值是**十进制整数字面量**（如 `2`、`-17`），且在服务端二进制的平台 `int` 范围内。JSON Schema 自己的"整数"是数学意义的，比 typed handler 能接受的范围宽——这个关键字就是用来补这个差。
+- **等值的其他写法会在校验前被无损转换**：`2.0`、`2.000`、`2e0` 都转换成 `2`；`1.5e1` 转换成 `15`；`-0.0` 转换成 `0`。转换是精确的（十进制文本运算，不经过二进制浮点），handler 收到的是转换后的整数而不是原始文本。判定依据是"数值本身是不是整数"，不是"看起来像不像整数"。
+- 非整数、非 JSON 数字、或超出 `int` 范围的值一律 **拒绝**（`protocol/invalid_params`）：`2.5`、`2.0000000000000001`、`"2"`、`"2.0"`、`true`、以及 64 位服务端的 `9223372036854775808`。
+- 该字段上的其他约束（`minimum`、`maximum`、`enum`）作用于转换后的值。
+
+发生转换时，服务端会记录工具名、字段路径、原始数字文本与有效数字文本，便于事后审计"handler 收到的值为什么不是客户端字面发送的那个"。
+
+#### 数字处理预算
+
+为了给单请求的计算量设上界，`input` 里的**每一个** JSON 数字都会在 schema 校验之前被检查：
+
+| 限制 | 取值 |
+|---|---|
+| 单个数字文本长度 | ≤ 4096 字符 |
+| 指数绝对值 | ≤ 1024 |
+
+超出任一限制即返回 `protocol/invalid_params`，handler 不执行。该检查覆盖请求里的**所有**数字，与字段类型、是否为整数字段、以及它是在普通字段、`anyOf` / `oneOf` 分支还是数组元素里**都无关**。
+
+常规科学计数法不受影响：`1e3`、`2.5e-3`、`2.0`、`2e0` 都在预算内，照常处理。预算只用来拒绝"无法在有界时间内处理"的输入，例如 `1e1000000000`。
 
 ### 4.3 并发
 
@@ -845,8 +891,8 @@ interface ToolDefinition {
         "type": "object",
         "properties": {
             "file_path": {"type": "string", "description": "要读取的文件路径。"},
-            "start_line": {"type": "integer", "description": "起始行号（从 1 开始）。"},
-            "end_line":   {"type": "integer", "description": "结束行号（从 1 开始，包含）。"}
+            "start_line": {"type": ["integer", "null"], "description": "起始行号（从 1 开始）。", "x-gtsp-strict-integer": true},
+            "end_line":   {"type": ["integer", "null"], "description": "结束行号（从 1 开始，包含）。", "x-gtsp-strict-integer": true}
         },
         "required": ["file_path"]
     }

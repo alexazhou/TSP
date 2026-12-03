@@ -18,9 +18,10 @@
 *   **`exclude_pattern`** (string, 可选): 排除匹配的文件或路径。
 *   **`fixed_strings`** (boolean, 可选): 为 `true` 时，将 `pattern` 视为字面量字符串；为 `false` 时视为正则。默认 `false`。
 *   **`case_sensitive`** (boolean, 可选): 是否区分大小写，默认 `false`。
-*   **`context`** / **`before`** / **`after`** (integer, 可选): 返回匹配行周围的上下文行数。
-*   **`total_max_matches`** (integer, 可选): 全局返回的最大匹配数量（默认 100）。
-*   **`max_matches_per_file`** (integer, 可选): 单个文件内返回的最大匹配数量（默认 10）。
+*   **`context`** / **`before`** / **`after`** (`integer | null`, 可选): 返回匹配行周围的上下文行数。
+*   **`total_max_matches`** (`integer | null`, 可选): 全局返回的最大匹配数量（默认 100）。
+*   **`max_matches_per_file`** (`integer | null`, 可选): 单个文件内返回的最大匹配数量（默认 10）。
+*   整数字段接受等值写法（`2.0` / `2e0` / `1.5e1`）：校验前会无损转换为十进制整数字面量再交给 handler；非整数（`2.5`）与超出 Go `int` 范围的值拒绝（`protocol/invalid_params`）。详见 `spec/Protocol.zh.md` §4.2.1。
 
 ## 4. 默认排除规则
 为了提高性能并避免干扰，以下目录和文件类型在默认情况下会被忽略：

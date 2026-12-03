@@ -27,8 +27,11 @@ Use `list_dir` when you need to understand the structure of a directory or locat
 |---|---|---|---|
 | `dir_path` | `string` | **Yes** | Path to the directory to list. Subject to workspace sandbox. |
 | `recursive` | `boolean` | No | Whether to list subdirectories recursively. Default: `false`. |
-| `depth` | `integer` | No | Maximum recursion depth. `0` means current directory only. Default: `0`. When `recursive` is `true` and `depth` is unset or `0`, defaults to `1`. |
+| `depth` | `integer` \| `null` | No | Maximum recursion depth. `0` means current directory only. Default: `0`. When `recursive` is `true` and `depth` is unset or `0`, defaults to `1`. |
+| `limit` | `integer` \| `null` | No | Maximum number of entries to return. Default: `50`. Increase it when the response reports `truncated: true`. |
 | `ignore_patterns` | `string[]` | No | Additional glob patterns to skip (e.g., `["*.tmp", "node_modules"]`). |
+
+> **Integer parameters** (`integer | null`): an exactly equal decimal or exponent form (`2.0`, `2e0`, `1.5e1`) is converted losslessly before validation and the tool receives the integer; non-integral values (`2.5`) and out-of-range values are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).
 
 **Always ignored:** `.git`, `.DS_Store`
 

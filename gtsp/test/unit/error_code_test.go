@@ -124,6 +124,8 @@ func TestDispatcher_ResourceErrorsCarrySpecCodes(t *testing.T) {
 		{"grep_search missing path", "grep_search", mustJSON(t, map[string]interface{}{"path": missing, "pattern": "x"}), api.ErrNotFound, "path not found"},
 		{"edit missing file", "edit", mustJSON(t, map[string]interface{}{"file_path": missing, "old_string": "a", "new_string": "b"}), api.ErrNotFound, "failed to read file"},
 		{"edit path is a directory", "edit", mustJSON(t, map[string]interface{}{"file_path": subDir, "old_string": "a", "new_string": "b"}), api.ErrIsDirectory, "failed to read file"},
+		// write_file 目标是已存在的目录：macOS 上 rename 报 EEXIST 而非 EISDIR，判据不靠 errno 归类。
+		{"write_file path is a directory", "write_file", mustJSON(t, map[string]interface{}{"file_path": subDir, "content": "x"}), api.ErrIsDirectory, "path is a directory"},
 	}
 
 	for _, tc := range cases {
@@ -139,6 +141,11 @@ func TestDispatcher_ResourceErrorsCarrySpecCodes(t *testing.T) {
 				t.Errorf("message = %q, want substring %q", msg, tc.wantMsg)
 			}
 		})
+	}
+
+	// write_file 传目录必须在写临时文件之前就被拒掉，不留 "<dir>.tmp" 残留。
+	if _, err := os.Stat(subDir + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("write_file to a directory left %q behind (stat err=%v)", subDir+".tmp", err)
 	}
 
 	t.Run("read_image too large", func(t *testing.T) {

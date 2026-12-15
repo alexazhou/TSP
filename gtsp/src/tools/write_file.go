@@ -64,6 +64,13 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 		return nil, err
 	}
 
+	// 目标是已存在的目录：期望文件却拿到目录。
+	// 不能靠 rename 的 errno 归类 —— macOS 上 os.Rename(file, existingDir) 返回
+	// EEXIST（不是 EISDIR，Linux 才是），那样会落回 server/internal_error。
+	if info, statErr := os.Stat(absPath); statErr == nil && info.IsDir() {
+		return nil, typedErr(api.ErrIsDirectory, "path is a directory: %s", p.Path)
+	}
+
 	// 1. Safety check: file size
 	if len(p.Content) > maxWriteFileSize {
 		return nil, typedErr(api.ErrTooLarge, "content is too large (%d bytes). Maximum allowed is %d bytes. Consider splitting or using 'edit' for partial updates", len(p.Content), maxWriteFileSize)

@@ -73,7 +73,7 @@ func GlobHandler(session api.Session, params json.RawMessage) (interface{}, erro
 
 	// Check that the search directory actually exists
 	if _, err := os.Stat(absSearchDir); os.IsNotExist(err) {
-		return nil, fmt.Errorf("path not found: %s", absSearchDir)
+		return nil, typedErr(api.ErrNotFound, "path not found: %s", absSearchDir)
 	}
 
 	searchPattern := filepath.Join(absSearchDir, p.Pattern)

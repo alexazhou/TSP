@@ -79,7 +79,7 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 
 	content, err := os.ReadFile(absPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read file %s: %v", p.FilePath, err)
+		return nil, classifiedErr(err, "failed to read file %s: %v", p.FilePath, err)
 	}
 
 	fileContent := string(content)
@@ -104,12 +104,12 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 	// Atomic write back
 	tmpPath := absPath + ".tmp"
 	if err := os.WriteFile(tmpPath, []byte(newContent), 0644); err != nil {
-		return nil, fmt.Errorf("failed to write temp file for editing: %v", err)
+		return nil, classifiedErr(err, "failed to write temp file for editing: %v", err)
 	}
 
 	if err := os.Rename(tmpPath, absPath); err != nil {
 		_ = os.Remove(tmpPath)
-		return nil, fmt.Errorf("failed to commit edits: %v", err)
+		return nil, classifiedErr(err, "failed to commit edits: %v", err)
 	}
 
 	return EditResult{

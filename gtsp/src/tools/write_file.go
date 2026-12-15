@@ -66,27 +66,27 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 
 	// 1. Safety check: file size
 	if len(p.Content) > maxWriteFileSize {
-		return nil, fmt.Errorf("content is too large (%d bytes). Maximum allowed is %d bytes. Consider splitting or using 'edit' for partial updates", len(p.Content), maxWriteFileSize)
+		return nil, typedErr(api.ErrTooLarge, "content is too large (%d bytes). Maximum allowed is %d bytes. Consider splitting or using 'edit' for partial updates", len(p.Content), maxWriteFileSize)
 	}
 
 	// 2. Ensure parent directory exists (recursive creation)
 	dir := filepath.Dir(absPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create directory %s: %v", dir, err)
+		return nil, classifiedErr(err, "failed to create directory %s: %v", dir, err)
 	}
 
 	// 3. Atomic write: write to temp file first
 	tmpPath := absPath + ".tmp"
 	err = os.WriteFile(tmpPath, []byte(p.Content), 0644)
 	if err != nil {
-		return nil, fmt.Errorf("failed to write temporary file: %v", err)
+		return nil, classifiedErr(err, "failed to write temporary file: %v", err)
 	}
 
 	// Rename temp file to target path
 	if err := os.Rename(tmpPath, absPath); err != nil {
 		// Clean up temp file on failure
 		_ = os.Remove(tmpPath)
-		return nil, fmt.Errorf("failed to commit file write: %v", err)
+		return nil, classifiedErr(err, "failed to commit file write: %v", err)
 	}
 
 	return WriteFileResult{

@@ -115,9 +115,9 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 	f, err := os.Open(absPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("file not found: %s", p.Path)
+			return nil, typedErr(api.ErrNotFound, "file not found: %s", p.Path)
 		}
-		return nil, fmt.Errorf("error opening file: %v", err)
+		return nil, classifiedErr(err, "error opening file: %v", err)
 	}
 	defer f.Close()
 
@@ -127,14 +127,14 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 	}
 
 	if info.IsDir() {
-		return nil, fmt.Errorf("path is a directory: %s", p.Path)
+		return nil, typedErr(api.ErrIsDirectory, "path is a directory: %s", p.Path)
 	}
 
 	// 1. Binary protection: check first 512 bytes for null bytes or invalid UTF-8
 	header := make([]byte, 512)
 	n, _ := f.Read(header)
 	if isBinary(header[:n]) {
-		return nil, fmt.Errorf("file appears to be binary and cannot be read as text")
+		return nil, typedErr(api.ErrUnsupportedFormat, "file appears to be binary and cannot be read as text")
 	}
 	// Reset file pointer after binary check
 	_, _ = f.Seek(0, io.SeekStart)

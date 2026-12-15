@@ -142,7 +142,7 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 
 	// Check that the search directory actually exists
 	if _, err := os.Stat(searchDir); os.IsNotExist(err) {
-		return nil, fmt.Errorf("path not found: %s", searchDir)
+		return nil, typedErr(api.ErrNotFound, "path not found: %s", searchDir)
 	}
 
 	var re *regexp.Regexp

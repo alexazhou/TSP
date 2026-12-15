@@ -137,20 +137,20 @@ func ReadImageHandler(session api.Session, params json.RawMessage) (interface{},
 	info, err := os.Stat(absPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("file not found: %s", p.FilePath)
+			return nil, typedErr(api.ErrNotFound, "file not found: %s", p.FilePath)
 		}
-		return nil, fmt.Errorf("error opening file: %v", err)
+		return nil, classifiedErr(err, "error opening file: %v", err)
 	}
 	if info.IsDir() {
-		return nil, fmt.Errorf("path is a directory: %s", p.FilePath)
+		return nil, typedErr(api.ErrIsDirectory, "path is a directory: %s", p.FilePath)
 	}
 	if MaxImageSize > 0 && info.Size() > MaxImageSize {
-		return nil, fmt.Errorf("image file is too large (%d bytes, max %d bytes). Please compress the image and try again", info.Size(), MaxImageSize)
+		return nil, typedErr(api.ErrTooLarge, "image file is too large (%d bytes, max %d bytes). Please compress the image and try again", info.Size(), MaxImageSize)
 	}
 
 	f, err := os.Open(absPath)
 	if err != nil {
-		return nil, fmt.Errorf("error opening file: %v", err)
+		return nil, classifiedErr(err, "error opening file: %v", err)
 	}
 	defer f.Close()
 
@@ -164,7 +164,7 @@ func ReadImageHandler(session api.Session, params json.RawMessage) (interface{},
 
 	format, mime, ok := detectImageFormat(header)
 	if !ok {
-		return nil, fmt.Errorf("unsupported image format: %s (supported: png, jpeg, gif, webp, bmp)", p.FilePath)
+		return nil, typedErr(api.ErrUnsupportedFormat, "unsupported image format: %s (supported: png, jpeg, gif, webp, bmp)", p.FilePath)
 	}
 
 	// Decode dimensions for supported formats.

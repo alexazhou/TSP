@@ -1,0 +1,258 @@
+package unit_test
+
+// #580：路径类错误此前以普通 fmt.Errorf 返回，到 dispatcher 就被兜成
+// server/internal_error —— spec §6 已有的 resource/* 与 security/* 码全被吞掉。
+//
+// 本文件把判据钉在 **dispatcher 返回给客户端的 code** 上（真实 tools.RegisterAll +
+// 真实 schema，不是直接调 handler），覆盖两类：
+//  1. 路径不存在 / 期望文件却是目录 / 无权限 / 文件过大 / 格式不支持 → spec 对应错误码；
+//  2. 非资源类错误（如 edit 找不到 old_string）仍留在 server/internal_error
+//     —— 不搞「一律改码」凑数。
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"gTSP/src/api"
+	"gTSP/src/tools"
+)
+
+type errorCodeHarness struct {
+	dispatcher *api.Dispatcher
+	client     *api.StdioClient
+	session    api.Session
+	stdout     *bytes.Buffer
+}
+
+func newErrorCodeHarness(t *testing.T) *errorCodeHarness {
+	t.Helper()
+
+	h := &errorCodeHarness{dispatcher: api.NewDispatcher(), stdout: &bytes.Buffer{}}
+	h.client = api.NewStdioClient(nil, h.stdout)
+	if err := tools.RegisterAll(h.dispatcher); err != nil {
+		t.Fatalf("RegisterAll: %v", err)
+	}
+	h.session = setupTestSession(t.TempDir())
+	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"id":"init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	h.stdout.Reset()
+	return h
+}
+
+// call 发一次 tool 请求，返回响应 type、错误码与错误文本（result 时为 code/message 空串）。
+func (h *errorCodeHarness) call(t *testing.T, tool, input string) (typ, code, message string) {
+	t.Helper()
+
+	h.stdout.Reset()
+	request := fmt.Sprintf(`{"id":"1","method":"tool","tool":%q,"input":%s}`, tool, input)
+	h.dispatcher.HandleRequest(h.session, h.client, []byte(request))
+
+	raw := append([]byte(nil), h.stdout.Bytes()...)
+	if len(raw) == 0 {
+		t.Fatalf("%s %s: no response written", tool, input)
+	}
+	var envelope struct {
+		Type  string      `json:"type"`
+		Code  string      `json:"code"`
+		Error interface{} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatalf("%s %s: response is not JSON: %v (%s)", tool, input, err, raw)
+	}
+	text, _ := envelope.Error.(string)
+	return envelope.Type, envelope.Code, text
+}
+
+func mustJSON(t *testing.T, v map[string]interface{}) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal %v: %v", v, err)
+	}
+	return string(raw)
+}
+
+// TestDispatcher_ResourceErrorsCarrySpecCodes 覆盖资源类：不存在 / 是目录 / 过大 / 格式不支持。
+func TestDispatcher_ResourceErrorsCarrySpecCodes(t *testing.T) {
+	dir := t.TempDir()
+
+	textFile := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(textFile, []byte("hello\nworld\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(dir, "sub")
+	if err := os.Mkdir(subDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	binFile := filepath.Join(dir, "raw.bin")
+	if err := os.WriteFile(binFile, []byte{0x00, 0x01, 0x02, 0x00}, 0644); err != nil {
+		t.Fatal(err)
+	}
+	notImage := filepath.Join(dir, "plain.dat")
+	if err := os.WriteFile(notImage, []byte("definitely not an image"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "no-such-path")
+
+	// read_image 的大小限制是可变包级变量：压到 10 字节，用上面那个文本文件触发 too_large。
+	originalMaxImageSize := tools.MaxImageSize
+	defer func() { tools.MaxImageSize = originalMaxImageSize }()
+
+	h := newErrorCodeHarness(t)
+
+	cases := []struct {
+		name     string
+		tool     string
+		input    string
+		wantCode string
+		wantMsg  string
+	}{
+		{"list_dir nonexistent dir", "list_dir", mustJSON(t, map[string]interface{}{"dir_path": missing}), api.ErrNotFound, "directory not found"},
+		{"list_dir path is a file", "list_dir", mustJSON(t, map[string]interface{}{"dir_path": textFile}), api.ErrNotFound, "error accessing directory"},
+		{"read_file nonexistent", "read_file", mustJSON(t, map[string]interface{}{"file_path": missing}), api.ErrNotFound, "file not found"},
+		{"read_file path is a directory", "read_file", mustJSON(t, map[string]interface{}{"file_path": subDir}), api.ErrIsDirectory, "path is a directory"},
+		{"read_file binary content", "read_file", mustJSON(t, map[string]interface{}{"file_path": binFile}), api.ErrUnsupportedFormat, "binary"},
+		{"read_image nonexistent", "read_image", mustJSON(t, map[string]interface{}{"file_path": missing}), api.ErrNotFound, "file not found"},
+		{"read_image path is a directory", "read_image", mustJSON(t, map[string]interface{}{"file_path": subDir}), api.ErrIsDirectory, "path is a directory"},
+		{"read_image unsupported format", "read_image", mustJSON(t, map[string]interface{}{"file_path": notImage}), api.ErrUnsupportedFormat, "unsupported image format"},
+		{"glob missing path", "glob", mustJSON(t, map[string]interface{}{"path": missing, "pattern": "*"}), api.ErrNotFound, "path not found"},
+		{"grep_search missing path", "grep_search", mustJSON(t, map[string]interface{}{"path": missing, "pattern": "x"}), api.ErrNotFound, "path not found"},
+		{"edit missing file", "edit", mustJSON(t, map[string]interface{}{"file_path": missing, "old_string": "a", "new_string": "b"}), api.ErrNotFound, "failed to read file"},
+		{"edit path is a directory", "edit", mustJSON(t, map[string]interface{}{"file_path": subDir, "old_string": "a", "new_string": "b"}), api.ErrIsDirectory, "failed to read file"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			typ, code, msg := h.call(t, tc.tool, tc.input)
+			if typ != "error" {
+				t.Fatalf("expected error response, got type=%q (code=%q msg=%q)", typ, code, msg)
+			}
+			if code != tc.wantCode {
+				t.Errorf("code = %q, want %q (message: %q)", code, tc.wantCode, msg)
+			}
+			if !strings.Contains(msg, tc.wantMsg) {
+				t.Errorf("message = %q, want substring %q", msg, tc.wantMsg)
+			}
+		})
+	}
+
+	t.Run("read_image too large", func(t *testing.T) {
+		tools.MaxImageSize = 10
+		defer func() { tools.MaxImageSize = originalMaxImageSize }()
+
+		typ, code, msg := h.call(t, "read_image", mustJSON(t, map[string]interface{}{"file_path": textFile}))
+		if typ != "error" || code != api.ErrTooLarge {
+			t.Fatalf("type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrTooLarge)
+		}
+	})
+
+	t.Run("write_file content too large", func(t *testing.T) {
+		target := filepath.Join(dir, "big.txt")
+		content := strings.Repeat("a", 100*1024+1)
+		typ, code, msg := h.call(t, "write_file", mustJSON(t, map[string]interface{}{"file_path": target, "content": content}))
+		if typ != "error" || code != api.ErrTooLarge {
+			t.Fatalf("type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrTooLarge)
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Errorf("oversized write must not create the file, stat err=%v", err)
+		}
+	})
+}
+
+// TestDispatcher_OSDeniedCarriesSecurityCode 覆盖无权限：OS 层的 EACCES 必须是
+// security/os_denied，而不是 server/internal_error。Windows 不强制执行 POSIX 权限位，跳过。
+func TestDispatcher_OSDeniedCarriesSecurityCode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permission bits; cannot construct EACCES")
+	}
+
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "secret.txt"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(locked, 0o755) }()
+
+	h := newErrorCodeHarness(t)
+
+	cases := []struct {
+		name string
+		tool string
+		in   string
+	}{
+		{"list_dir", "list_dir", mustJSON(t, map[string]interface{}{"dir_path": locked})},
+		{"read_file", "read_file", mustJSON(t, map[string]interface{}{"file_path": filepath.Join(locked, "secret.txt")})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			typ, code, msg := h.call(t, tc.tool, tc.in)
+			if typ != "error" || code != api.ErrOSDenied {
+				t.Fatalf("type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrOSDenied)
+			}
+		})
+	}
+}
+
+// TestDispatcher_NonResourceErrorsStayInternal 是反向对照：不属资源/安全类的失败
+// 必须仍归 server/internal_error —— 防止「一律改码」。
+func TestDispatcher_NonResourceErrorsStayInternal(t *testing.T) {
+	dir := t.TempDir()
+	textFile := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(textFile, []byte("only this line\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newErrorCodeHarness(t)
+
+	cases := []struct {
+		name string
+		tool string
+		in   string
+	}{
+		{"edit old_string mismatch", "edit", mustJSON(t, map[string]interface{}{"file_path": textFile, "old_string": "NOT_PRESENT", "new_string": "X"})},
+		{"read_file start_line beyond EOF", "read_file", mustJSON(t, map[string]interface{}{"file_path": textFile, "start_line": 99})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			typ, code, msg := h.call(t, tc.tool, tc.in)
+			if typ != "error" {
+				t.Fatalf("expected error response, got type=%q", typ)
+			}
+			if code != api.ErrInternalError {
+				t.Errorf("code = %q, want %q (message: %q)", code, api.ErrInternalError, msg)
+			}
+		})
+	}
+}
+
+// TestDispatcher_HappyPathsUnaffected 是正向对照：改码不影响正常调用。
+func TestDispatcher_HappyPathsUnaffected(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(target, []byte("hello\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newErrorCodeHarness(t)
+
+	if typ, code, msg := h.call(t, "list_dir", mustJSON(t, map[string]interface{}{"dir_path": dir})); typ != "result" {
+		t.Errorf("list_dir happy path: type=%q code=%q msg=%q", typ, code, msg)
+	}
+	if typ, code, msg := h.call(t, "read_file", mustJSON(t, map[string]interface{}{"file_path": target})); typ != "result" {
+		t.Errorf("read_file happy path: type=%q code=%q msg=%q", typ, code, msg)
+	}
+}

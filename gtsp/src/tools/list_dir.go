@@ -123,9 +123,9 @@ func ListDirHandler(session api.Session, params json.RawMessage) (interface{}, e
 	err := walkDir(p.Path, p.Path, 0, maxDepth, limit, p.IgnorePatterns, &result.Items)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("directory not found: %s", p.Path)
+			return nil, typedErr(api.ErrNotFound, "directory not found: %s", p.Path)
 		}
-		return nil, fmt.Errorf("error accessing directory: %v", err)
+		return nil, classifiedErr(err, "error accessing directory: %v", err)
 	}
 
 	if len(result.Items) == limit {

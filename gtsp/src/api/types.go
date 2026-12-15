@@ -24,7 +24,10 @@ const (
 	ErrExecTimeout ErrorCode = "exec/timeout"
 
 	// Resource errors
-	ErrNotFound ErrorCode = "resource/not_found"
+	ErrNotFound          ErrorCode = "resource/not_found"
+	ErrIsDirectory       ErrorCode = "resource/is_directory"
+	ErrUnsupportedFormat ErrorCode = "resource/unsupported_format"
+	ErrTooLarge          ErrorCode = "resource/too_large"
 
 	// Server errors
 	ErrInternalError ErrorCode = "server/internal_error"

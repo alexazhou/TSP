@@ -623,6 +623,40 @@ func readPIDFile(t *testing.T, path string) []int {
 	return pids
 }
 
+// readPIDFileBestEffort parses whitespace/newline-separated PIDs from path,
+// returning nil when the file is missing or unreadable. Cleanup guards use it
+// because on a failure path the pid file may not exist (yet).
+func readPIDFileBestEffort(path string) []int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, f := range strings.Fields(string(data)) {
+		if pid, err := strconv.Atoi(f); err == nil && pid > 0 {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// killPIDsBestEffort force-kills pids (best-effort, errors ignored).
+// Test cleanups use it so a failed or interrupted test cannot leave background
+// descendants running as PPID=1 orphans (#607).
+func killPIDsBestEffort(pids []int) {
+	self := os.Getpid()
+	seen := make(map[int]bool, len(pids))
+	for _, pid := range pids {
+		if pid <= 0 || pid == self || seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	}
+}
+
 // extractLeftoverPIDs collects all alive descendant PIDs from a leftover_processes result map.
 func extractLeftoverPIDs(res map[string]any) []int {
 	lp, _ := res["leftover_processes"].(map[string]any)

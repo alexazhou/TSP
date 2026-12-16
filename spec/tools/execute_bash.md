@@ -56,7 +56,6 @@ Use [`process_output`](./process_output.md) to retrieve output and check whether
     "type": "result",
     "result": {
         "stdout": "ok  \tgTSP/src/...\n",
-        "stderr": "",
         "exit_code": 0,
         "truncated": false
     }
@@ -67,7 +66,7 @@ Use [`process_output`](./process_output.md) to retrieve output and check whether
 |---|---|---|
 | `success` | `boolean` | `true` when `exit_code == 0`. |
 | `stdout` | `string` | Standard output of the command, truncated Head+Tail (see limits below). |
-| `stderr` | `string` | Standard error of the command, truncated Head+Tail. |
+| `stderr` | `string` | Standard error of the command, truncated Head+Tail. Omitted when empty (`omitempty`). |
 | `exit_code` | `integer` | The command's exit code. `0` indicates success. Non-zero indicates failure. |
 | `truncated` | `boolean` | `true` if `stdout` or `stderr` was clipped, **or** if either stream's buffer overflowed (`stdout_overflow` / `stderr_overflow`). |
 | `stdout_overflow` / `stderr_overflow` | `boolean` | Present (omitempty) when that stream's 512 KB ring buffer had to evict its oldest bytes for good. |
@@ -85,7 +84,6 @@ A non-zero `exit_code` does **not** produce an Error Response — the result is 
         "process_id": "proc_1",
         "status": "running",
         "stdout": "... (61440 bytes omitted) ...\nstep 412/500\n",
-        "stderr": "",
         "truncated": true,
         "stdout_offset": 262144,
         "stderr_offset": 0,
@@ -99,7 +97,7 @@ A non-zero `exit_code` does **not** produce an Error Response — the result is 
 | `process_id` | `string` | Opaque handle. Pass to [`process_output`](./process_output.md) or [`process_stop`](./process_stop.md). |
 | `status` | `"running"` | Indicates the process is still running in the background. |
 | `stdout` | `string` | Output collected during the `task_timeout` window, **truncated Head+Tail** — never the raw buffer (that could be hundreds of KB). |
-| `stderr` | `string` | Same for stderr. |
+| `stderr` | `string` | Same for stderr. Omitted when empty (`omitempty`). |
 | `truncated` | `boolean` | `true` if either stream was clipped or overflowed. |
 | `stdout_offset` / `stderr_offset` | `integer` | Continuation cursors for `process_output` (snapshot of `committedBytes`: bytes already finalized by a newline, or by the EOF flush). Pass them back to read only newer output; pass `0` to re-read what the buffer still retains. |
 | `stdout_overflow` / `stderr_overflow` | `boolean` | Present (omitempty) when that stream's ring buffer evicted its oldest bytes. |
@@ -132,7 +130,6 @@ When the shell exits but descendant processes (`&`, daemons) are still running, 
     "result": {
         "success": true,
         "stdout": "child=80332\n",
-        "stderr": "",
         "exit_code": 0,
         "truncated": false,
         "process_id": "proc_7",

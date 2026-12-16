@@ -22,7 +22,7 @@ type ExecuteBashParams struct {
 type ExecuteBashResult struct {
 	Success           bool                   `json:"success"`
 	Stdout            string                 `json:"stdout"`
-	Stderr            string                 `json:"stderr"`
+	Stderr            string                 `json:"stderr,omitempty"`
 	ExitCode          int                    `json:"exit_code"`
 	Truncated         bool                   `json:"truncated,omitempty"`
 	Message           string                 `json:"message,omitempty"`            // Optional: human-readable status message
@@ -43,7 +43,7 @@ type BashBackgroundResult struct {
 	ProcessID string `json:"process_id"`
 	Status    string `json:"status"` // always "running"
 	Stdout    string `json:"stdout"` // partial output captured before promotion (truncated)
-	Stderr    string `json:"stderr"`
+	Stderr    string `json:"stderr,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
 	// Continuation cursors: pass as stdout_offset/stderr_offset to read only new
 	// output; pass 0 to re-read what is still retained in the buffer.

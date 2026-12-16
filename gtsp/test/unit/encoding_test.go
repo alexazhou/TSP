@@ -586,3 +586,284 @@ func TestEncoding_16MBSizeCapAndGBKEditPreserve(t *testing.T) {
 		}
 	})
 }
+
+func TestEncoding_NormalizationNullAndEmptyFile(t *testing.T) {
+	session := setupTestSession(t.TempDir())
+
+	t.Run("normalization variants", func(t *testing.T) {
+		variants := []struct {
+			input string
+			want  string
+		}{
+			{"UTF_8", "utf-8"},
+			{"UTF 8", "utf-8"},
+			{"GB_2312", "gbk"},
+			{"Windows 1252", "windows-1252"},
+			{"ISO_8859_1", "iso-8859-1"},
+			{"UTF_16_LE", "utf-16le"},
+			{"UTF 16 BE", "utf-16be"},
+		}
+		for _, tc := range variants {
+			path := filepath.Join(t.TempDir(), "norm.txt")
+			if _, err := callWriteFile(t, session, path, "abc", tc.input); err != nil {
+				t.Fatalf("write %q failed: %v", tc.input, err)
+			}
+			rRes, err := callReadFile(t, session, path, tc.input, 0, 0)
+			if err != nil {
+				t.Fatalf("read %q failed: %v", tc.input, err)
+			}
+			if rRes.Encoding != tc.want {
+				t.Errorf("input %q: got encoding %q, want %q", tc.input, rRes.Encoding, tc.want)
+			}
+		}
+	})
+
+	t.Run("explicit null encoding defaults to utf-8", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "null_enc.txt")
+		wRaw, _ := json.Marshal(map[string]interface{}{
+			"file_path": filepath.ToSlash(path),
+			"content":   "hello null\n",
+			"encoding":  nil,
+		})
+		if _, err := tools.WriteFileHandler(session, wRaw); err != nil {
+			t.Fatalf("write with null encoding failed: %v", err)
+		}
+		rRaw, _ := json.Marshal(map[string]interface{}{
+			"file_path": filepath.ToSlash(path),
+			"encoding":  nil,
+		})
+		res, err := tools.ReadFileHandler(session, rRaw)
+		if err != nil {
+			t.Fatalf("read with null encoding failed: %v", err)
+		}
+		if rRes := res.(tools.ReadFileResult); rRes.Encoding != "utf-8" {
+			t.Errorf("expected utf-8, got %q", rRes.Encoding)
+		}
+		eRaw, _ := json.Marshal(map[string]interface{}{
+			"file_path":  filepath.ToSlash(path),
+			"old_string": "hello",
+			"new_string": "hi",
+			"encoding":   nil,
+		})
+		if _, err := tools.EditHandler(session, eRaw); err != nil {
+			t.Fatalf("edit with null encoding failed: %v", err)
+		}
+	})
+
+	t.Run("zero-byte empty files", func(t *testing.T) {
+		for _, enc := range []string{"utf-8", "gbk", "utf-16le"} {
+			path := filepath.Join(t.TempDir(), "empty.txt")
+			if err := os.WriteFile(path, nil, 0644); err != nil {
+				t.Fatal(err)
+			}
+			res, err := callReadFile(t, session, path, enc, 0, 0)
+			if err != nil {
+				t.Fatalf("empty file read (%s) failed: %v", enc, err)
+			}
+			if res.TotalLines != 0 || res.EndLine != 0 || res.Truncated || res.Encoding != enc {
+				t.Errorf("empty file (%s): unexpected result %+v", enc, res)
+			}
+		}
+	})
+}
+
+func TestEncoding_BOMBigEndianAndLegitimateFFFD(t *testing.T) {
+	session := setupTestSession(t.TempDir())
+
+	t.Run("utf-16be BOM preserved on edit", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "bom_be.txt")
+		raw := []byte{
+			0xFE, 0xFF,
+			0, 'h', 0, 'i', 0, '\n',
+			0, 'o', 0, 'l', 0, 'd',
+		}
+		if err := os.WriteFile(path, raw, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := callEditFile(t, session, path, "old", "new", "utf-16be"); err != nil {
+			t.Fatalf("edit utf-16be failed: %v", err)
+		}
+		after, _ := os.ReadFile(path)
+		want := []byte{
+			0xFE, 0xFF,
+			0, 'h', 0, 'i', 0, '\n',
+			0, 'n', 0, 'e', 0, 'w',
+		}
+		if !bytes.Equal(after, want) {
+			t.Errorf("utf-16be BOM not preserved:\ngot  %x\nwant %x", after, want)
+		}
+	})
+
+	t.Run("legitimate U+FFFD round-trips in utf-8 and utf-16le", func(t *testing.T) {
+		for _, enc := range []string{"utf-8", "utf-16le"} {
+			path := filepath.Join(t.TempDir(), "fffd.txt")
+			if _, err := callWriteFile(t, session, path, "ok \uFFFD end\n", enc); err != nil {
+				t.Fatalf("write (%s) failed: %v", enc, err)
+			}
+			res, err := callReadFile(t, session, path, enc, 0, 0)
+			if err != nil {
+				t.Fatalf("read (%s) failed: %v", enc, err)
+			}
+			if !strings.Contains(res.Content, "\uFFFD") {
+				t.Errorf("expected U+FFFD in content (%s), got %q", enc, res.Content)
+			}
+		}
+	})
+}
+
+func TestEncoding_WriteFileUTF16Expansion(t *testing.T) {
+	session := setupTestSession(t.TempDir())
+	path := filepath.Join(t.TempDir(), "utf16_big.txt")
+
+	// 60KB ASCII (<= 100KB input limit) expands to 120KB in UTF-16LE (> 100KB).
+	content := strings.Repeat("a", 60*1024)
+	wRes, err := callWriteFile(t, session, path, content, "utf-16le")
+	if err != nil {
+		t.Fatalf("write_file utf-16le expansion should succeed: %v", err)
+	}
+	if wRes.Written != 120*1024 {
+		t.Errorf("Written=%d, want %d", wRes.Written, 120*1024)
+	}
+}
+
+func TestEncoding_LineTruncationBoundaries(t *testing.T) {
+	session := setupTestSession(t.TempDir())
+
+	t.Run("multibyte >2000 bytes but <=2000 runes is not truncated", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "cjk_1000.txt")
+		// 1000 Chinese chars = 3000 bytes (> 2000 bytes), but only 1000 runes (<= 2000).
+		if err := os.WriteFile(path, []byte(strings.Repeat("中", 1000)), 0644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := callReadFile(t, session, path, "", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Truncated {
+			t.Errorf("1000 runes should not be truncated even though byte len > 2000")
+		}
+	})
+
+	t.Run("exactly 2000 runes vs 2001 runes", func(t *testing.T) {
+		p2000 := filepath.Join(t.TempDir(), "r2000.txt")
+		_ = os.WriteFile(p2000, []byte(strings.Repeat("a", 2000)), 0644)
+		r2000, err := callReadFile(t, session, p2000, "", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r2000.Truncated {
+			t.Errorf("exactly 2000 runes should not be truncated")
+		}
+
+		p2001 := filepath.Join(t.TempDir(), "r2001.txt")
+		_ = os.WriteFile(p2001, []byte(strings.Repeat("a", 2001)), 0644)
+		r2001, err := callReadFile(t, session, p2001, "", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r2001.Truncated || !strings.Contains(r2001.Content, "first 2000 of 2001 chars shown") {
+			t.Errorf("2001 runes should be truncated with notice, got truncated=%v content=%q", r2001.Truncated, r2001.Content)
+		}
+	})
+
+	t.Run("<=25KB full read triggers single-line truncation without file-level notice", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "small_long_line.txt")
+		_ = os.WriteFile(path, []byte(strings.Repeat("x", 2500)+"\nshort\n"), 0644)
+
+		res, err := callReadFile(t, session, path, "", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Truncated {
+			t.Errorf("expected Truncated=true")
+		}
+		if !strings.Contains(res.Content, "first 2000 of 2500 chars shown") {
+			t.Errorf("expected single-line truncation notice, got: %q", res.Content)
+		}
+		if strings.Contains(res.Content, "file truncated:") {
+			t.Errorf("should not emit file-level truncation notice for <=25KB file")
+		}
+		if !strings.Contains(res.Content, "   2│short\n") {
+			t.Errorf("line 2 should still be returned intact")
+		}
+	})
+
+	t.Run(">25KB full read prioritizes 1KB file truncation over single-line notice", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "big_long_line.txt")
+		_ = os.WriteFile(path, []byte(strings.Repeat("y", 30*1024)), 0644)
+
+		res, err := callReadFile(t, session, path, "", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Truncated {
+			t.Errorf("expected Truncated=true")
+		}
+		if !strings.Contains(res.Content, "file truncated:") {
+			t.Errorf("expected file-level truncation notice")
+		}
+		if strings.Contains(res.Content, "line truncated:") {
+			t.Errorf("should not emit single-line truncation notice on >25KB full read")
+		}
+	})
+
+	t.Run("25KB truncation when buffer hits exact capBytes-1 (room <= 0)", func(t *testing.T) {
+		// Line 1: "   1│" (7B) + 1015*'a' + "\n" (1B) = 1023B -> room = 1024 - 1023 - 1 = 0!
+		path := filepath.Join(t.TempDir(), "exact_room_zero.txt")
+		var buf bytes.Buffer
+		buf.WriteString(strings.Repeat("a", 1015))
+		buf.WriteByte('\n')
+		buf.WriteString(strings.Repeat("b\n", 13000))
+		_ = os.WriteFile(path, buf.Bytes(), 0644)
+
+		res, err := callReadFile(t, session, path, "", 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Truncated || res.EndLine != 1 {
+			t.Errorf("expected Truncated=true and EndLine=1, got truncated=%v endLine=%d", res.Truncated, res.EndLine)
+		}
+	})
+}
+
+func TestEncoding_DispatcherSchemaAndErrors(t *testing.T) {
+	h := newErrorCodeHarness(t)
+	dir := t.TempDir()
+	gbkPath := filepath.ToSlash(filepath.Join(dir, "sample.txt"))
+
+	// 1. write_file with encoding=gbk through Dispatcher (JSON schema validation)
+	typ, code, msg := h.call(t, "write_file", `{"file_path":"`+gbkPath+`","content":"你好世界\n","encoding":"gbk"}`)
+	if typ != "result" {
+		t.Fatalf("write_file failed: %s %s %s", typ, code, msg)
+	}
+
+	// 2. edit with encoding=gbk through Dispatcher (EditSchema must allow encoding)
+	typ, code, msg = h.call(t, "edit", `{"file_path":"`+gbkPath+`","old_string":"世界","new_string":"TSP","encoding":"gbk"}`)
+	if typ != "result" {
+		t.Fatalf("edit with encoding failed: %s %s %s", typ, code, msg)
+	}
+
+	// 3. read_file with encoding=gbk through Dispatcher
+	typ, code, msg = h.call(t, "read_file", `{"file_path":"`+gbkPath+`","encoding":"gbk"}`)
+	if typ != "result" {
+		t.Fatalf("read_file failed: %s %s %s", typ, code, msg)
+	}
+
+	// 4. read_file without encoding on GBK file -> resource/unsupported_format
+	typ, code, _ = h.call(t, "read_file", `{"file_path":"`+gbkPath+`"}`)
+	if typ != "error" || code != api.ErrUnsupportedFormat {
+		t.Fatalf("expected %s, got typ=%s code=%s", api.ErrUnsupportedFormat, typ, code)
+	}
+
+	// 5. edit with unknown encoding -> protocol/invalid_params
+	typ, code, _ = h.call(t, "edit", `{"file_path":"`+gbkPath+`","old_string":"a","new_string":"b","encoding":"utf-16"}`)
+	if typ != "error" || code != api.ErrInvalidParams {
+		t.Fatalf("expected %s, got typ=%s code=%s", api.ErrInvalidParams, typ, code)
+	}
+
+	// 6. write_file with unencodable char -> protocol/invalid_params
+	typ, code, _ = h.call(t, "write_file", `{"file_path":"`+gbkPath+`","content":"🚀","encoding":"gbk"}`)
+	if typ != "error" || code != api.ErrInvalidParams {
+		t.Fatalf("expected %s, got typ=%s code=%s", api.ErrInvalidParams, typ, code)
+	}
+}

@@ -89,11 +89,11 @@ func TestEncoding_WhitelistRoundTrip(t *testing.T) {
 	session := setupTestSession(t.TempDir())
 
 	cases := []struct {
-		name         string
-		encoding     string
-		wantEcho     string
-		text         string
-		expectedRaw  []byte // optional exact raw bytes check
+		name        string
+		encoding    string
+		wantEcho    string
+		text        string
+		expectedRaw []byte // optional exact raw bytes check
 	}{
 		{
 			name:     "utf-8",

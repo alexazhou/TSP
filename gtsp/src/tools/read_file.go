@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -27,11 +26,12 @@ type ReadFileResult struct {
 	StartLine  int    `json:"start_line"`
 	EndLine    int    `json:"end_line"`
 	Truncated  bool   `json:"truncated,omitempty"`
+	Encoding   string `json:"encoding,omitempty"`
 }
 
 var ReadFileSchema = api.ToolDefinition{
 	Name:        "read_file",
-	Description: "- Reads and returns the content of a specified file\n- Supports line-based slicing for reading specific portions of large files\n- Full reads of files larger than 25KB are truncated to the first ~1KB of content and marked with 'truncated: true' (plus a notice); use 'start_line'/'end_line' or 'grep_search' to page through large files\n- Detects and rejects binary files for safety\n- Each content line is prefixed with its 1-based line number (e.g. \"   12│code\") for reference\n- When using 'edit', provide the exact text WITHOUT the line-number prefix\n- Use this tool when you need to read the contents of a file to understand its logic or data",
+	Description: "- Reads and returns the content of a specified text file (max 16MB)\n- Supports line-based slicing for reading specific portions of large files\n- Full reads of files larger than 25KB are truncated to the first ~1KB of content and marked with 'truncated: true' (plus a notice); use 'start_line'/'end_line' or 'grep_search' to page through large files\n- Single lines longer than 2000 characters (in non-full-truncated reads) are truncated at rune boundaries with a notice\n- Strictly validates UTF-8 by default (rejects invalid byte sequences and binary files); supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with lossless round-trip verification\n- Each content line is prefixed with its 1-based line number (e.g. \"   12│code\") for reference\n- When using 'edit', provide the exact text WITHOUT the line-number prefix\n- Use this tool when you need to read the contents of a file to understand its logic or data",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -52,7 +52,7 @@ var ReadFileSchema = api.ToolDefinition{
 			},
 			"encoding": map[string]interface{}{
 				"type":        []interface{}{"string", "null"},
-				"description": "Optional: The file encoding to use. Defaults to utf-8.",
+				"description": "Optional: The file encoding to use (utf-8, utf-16le, utf-16be, gbk, gb2312, gb18030, windows-1252, cp1252, iso-8859-1, latin1). Defaults to utf-8.",
 			},
 		},
 		"required":             []string{"file_path"},
@@ -69,31 +69,65 @@ const (
 )
 
 // appendNumberedLine writes "N│<line>\n" to buf. When capBytes > 0 the line is
-// cut so buf never exceeds capBytes; ok reports whether more lines should be
-// collected (false when the cap was reached).
-func appendNumberedLine(buf *bytes.Buffer, lineNum int, line []byte, capBytes int) (ok bool) {
+// cut at a UTF-8 rune boundary so buf never exceeds capBytes; wrote reports
+// whether a line was written, and more reports whether further lines may be
+// collected.
+func appendNumberedLine(buf *bytes.Buffer, lineNum int, line []byte, capBytes int) (wrote bool, more bool) {
 	prefix := fmt.Sprintf("%4d│", lineNum)
 	if capBytes <= 0 {
 		buf.WriteString(prefix)
 		buf.Write(line)
 		buf.WriteByte('\n')
-		return true
+		return true, true
 	}
 	room := capBytes - buf.Len() - 1 // reserve the trailing '\n'
 	if room <= 0 {
-		return false
+		return false, false
 	}
 	avail := room - len(prefix)
 	if avail <= 0 {
-		return false
+		return false, false
 	}
 	if avail < len(line) {
-		line = line[:avail]
+		cut := utf8FloorByteLen(line, avail)
+		if cut == 0 {
+			return false, false
+		}
+		buf.WriteString(prefix)
+		buf.Write(line[:cut])
+		buf.WriteByte('\n')
+		return true, false
 	}
 	buf.WriteString(prefix)
 	buf.Write(line)
 	buf.WriteByte('\n')
-	return buf.Len() < capBytes
+	return true, buf.Len() < capBytes
+}
+
+// truncateLineRunes caps a single line to maxRunes Unicode characters.
+// Fast path: if len(line) <= maxRunes, the rune count cannot exceed maxRunes.
+func truncateLineRunes(line []byte, maxRunes int) ([]byte, bool) {
+	if len(line) <= maxRunes {
+		return line, false
+	}
+	runeCount := 0
+	cutByte := 0
+	for i := 0; i < len(line); {
+		_, size := utf8.DecodeRune(line[i:])
+		runeCount++
+		i += size
+		if runeCount == maxRunes {
+			cutByte = i
+		}
+	}
+	if runeCount <= maxRunes {
+		return line, false
+	}
+	notice := fmt.Sprintf("... [line truncated: first %d of %d chars shown]", maxRunes, runeCount)
+	out := make([]byte, cutByte+len(notice))
+	copy(out, line[:cutByte])
+	copy(out[cutByte:], notice)
+	return out, true
 }
 
 // ReadFileHandler implements read_file with line-based slicing and safety protections
@@ -103,7 +137,13 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 		return nil, fmt.Errorf("invalid params: %v", err)
 	}
 
-	// Validate path against sandbox
+	// 1. Resolve encoding
+	enc, err := resolveEncoding(p.Encoding)
+	if err != nil {
+		return nil, err
+	}
+
+	// 2. Validate path against sandbox and stat
 	absPath, err := api.ValidatePath(p.Path)
 	if err != nil {
 		return nil, err
@@ -123,40 +163,62 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("could not stat file: %v", err)
+		return nil, classifiedErr(err, "error opening file: %v", err)
 	}
-
 	if info.IsDir() {
 		return nil, typedErr(api.ErrIsDirectory, "path is a directory: %s", p.Path)
 	}
 
-	// 1. Binary protection: check first 512 bytes for null bytes or invalid UTF-8
-	header := make([]byte, 512)
-	n, _ := f.Read(header)
-	if isBinary(header[:n]) {
-		return nil, typedErr(api.ErrUnsupportedFormat, "file appears to be binary and cannot be read as text")
-	}
-	// Reset file pointer after binary check
-	_, _ = f.Seek(0, io.SeekStart)
-
-	// 2. Full-read truncation: a full read (no explicit range) of a file larger
-	// than truncateThresholdBytes returns only the first truncatedReturnBytes.
-	// Explicit line ranges are the intended way to page through large files and
-	// are not truncated.
-	truncated := false
-	if p.StartLine <= 0 && p.EndLine <= 0 && info.Size() > truncateThresholdBytes {
-		truncated = true
+	// 3. File size cap (16MB)
+	if info.Size() > maxTextFileBytes {
+		return nil, typedErr(
+			api.ErrTooLarge,
+			"file is too large (%d bytes, max %d bytes); use 'grep_search' or shell tools instead",
+			info.Size(), maxTextFileBytes,
+		)
 	}
 
-	// 3. Line-based slicing
+	// 4. Read raw file bytes (bounded to protect against concurrent growth or special files)
+	raw, err := io.ReadAll(io.LimitReader(f, maxTextFileBytes+1))
+	if err != nil {
+		return nil, classifiedErr(err, "error opening file: %v", err)
+	}
+	if int64(len(raw)) > maxTextFileBytes {
+		return nil, typedErr(
+			api.ErrTooLarge,
+			"file is too large (>%d bytes, max %d bytes); use 'grep_search' or shell tools instead",
+			maxTextFileBytes, maxTextFileBytes,
+		)
+	}
+
+	// 5. Binary protection on first 512 bytes for UTF-8 path
+	if enc.isUTF8 {
+		headLen := len(raw)
+		if headLen > 512 {
+			headLen = 512
+		}
+		if isBinary(raw[:headLen]) {
+			return nil, typedErr(api.ErrUnsupportedFormat, "file appears to be binary and cannot be read as text")
+		}
+	}
+
+	// 6. Strict decode to valid UTF-8
+	decoded, err := decodeStrict(raw, enc)
+	if err != nil {
+		return nil, err
+	}
+
+	// 7. Full-read truncation & line-based slicing
+	fullTruncated := p.StartLine <= 0 && p.EndLine <= 0 && info.Size() > truncateThresholdBytes
+	lineTruncated := false
+
 	var content bytes.Buffer
-	scanner := bufio.NewScanner(f)
 	currentLine := 0
 	totalLines := 0
 	contentEndLine := 0 // last line actually written to content
 	collecting := true
 	byteCap := 0
-	if truncated {
+	if fullTruncated {
 		byteCap = truncatedReturnBytes
 	}
 
@@ -171,7 +233,20 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 		endLine = startLine + maxLinesToReturn - 1
 	}
 
-	for scanner.Scan() {
+	rest := decoded
+	for len(rest) > 0 {
+		var line []byte
+		if idx := bytes.IndexByte(rest, '\n'); idx >= 0 {
+			line = rest[:idx]
+			rest = rest[idx+1:]
+		} else {
+			line = rest
+			rest = nil
+		}
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+
 		currentLine++
 		totalLines++
 
@@ -184,30 +259,33 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 			if !collecting {
 				continue // already filled the truncation cap; keep counting
 			}
-			// Prefix each line with its 1-based file line number so the model
-			// can reference specific lines (e.g. when editing). The prefix uses
-			// the actual file line number, not the slice-relative index.
-			contentEndLine = currentLine
-			collecting = appendNumberedLine(&content, currentLine, scanner.Bytes(), byteCap)
+			if !fullTruncated {
+				var wasCut bool
+				line, wasCut = truncateLineRunes(line, maxLineRunes)
+				if wasCut {
+					lineTruncated = true
+				}
+			}
+			wrote, more := appendNumberedLine(&content, currentLine, line, byteCap)
+			if wrote {
+				contentEndLine = currentLine
+			}
+			collecting = more
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("error scanning file: %v", err)
 	}
 
 	actualEnd := currentLine
 	if endLine > 0 && endLine < actualEnd {
 		actualEnd = endLine
 	}
-	if truncated {
+	if fullTruncated {
 		actualEnd = contentEndLine
 	}
 	if startLine > totalLines && totalLines > 0 {
 		return nil, fmt.Errorf("start_line (%d) is beyond total lines (%d)", startLine, totalLines)
 	}
 
-	if truncated {
+	if fullTruncated {
 		fmt.Fprintf(&content, "... (file truncated: first %d of %d bytes shown; use 'grep_search' or specify 'start_line'/'end_line')\n",
 			truncatedReturnBytes, info.Size())
 	}
@@ -218,34 +296,15 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 		TotalLines: totalLines,
 		StartLine:  startLine,
 		EndLine:    actualEnd,
-		Truncated:  truncated,
+		Truncated:  fullTruncated || lineTruncated,
+		Encoding:   enc.Name,
 	}, nil
 }
 
-// isBinary checks if a byte slice contains null bytes or many non-UTF8 sequences
+// isBinary checks if a byte slice contains NUL bytes.
+// Full-file UTF-8 validation is handled separately by decodeStrict so that
+// non-UTF-8 text files (e.g. GBK) receive an actionable encoding hint rather
+// than being misclassified as binary.
 func isBinary(data []byte) bool {
-	if len(data) == 0 {
-		return false
-	}
-	// Check for null bytes
-	if bytes.IndexByte(data, 0) != -1 {
-		return true
-	}
-	// Check UTF-8 validity
-	if !utf8.Valid(data) {
-		// Some invalid UTF-8 is fine for text files (e.g. mixed encodings),
-		// but if a large portion is invalid, it's likely binary.
-		invalidCount := 0
-		for len(data) > 0 {
-			r, size := utf8.DecodeRune(data)
-			if r == utf8.RuneError && size == 1 {
-				invalidCount++
-			}
-			data = data[size:]
-		}
-		if invalidCount > 10 { // Heuristic
-			return true
-		}
-	}
-	return false
+	return bytes.IndexByte(data, 0) != -1
 }

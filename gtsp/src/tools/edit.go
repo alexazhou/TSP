@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
+	"io"
 	"os"
 	"strings"
 )
@@ -15,6 +16,7 @@ type EditParams struct {
 	NewString     string `json:"new_string"`
 	AllowMultiple bool   `json:"allow_multiple,omitempty"`
 	Instruction   string `json:"instruction,omitempty"`
+	Encoding      string `json:"encoding,omitempty"` // default utf-8
 }
 
 // EditResult defines output for edit
@@ -26,7 +28,7 @@ type EditResult struct {
 
 var EditSchema = api.ToolDefinition{
 	Name:        "edit",
-	Description: "- Performs precision string replacement in a file\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation and line endings\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely",
+	Description: "- Performs precision string replacement in a text file (max 16MB)\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation, BOM, and line endings (for CRLF files, include \\r\\n in old_string/new_string)\n- Strictly validates UTF-8 by default; supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with lossless round-trip verification\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -51,6 +53,10 @@ var EditSchema = api.ToolDefinition{
 				"type":        []interface{}{"string", "null"},
 				"description": "Optional: A brief description of the change.",
 			},
+			"encoding": map[string]interface{}{
+				"type":        []interface{}{"string", "null"},
+				"description": "Optional: The file encoding to use (utf-8, utf-16le, utf-16be, gbk, gb2312, gb18030, windows-1252, cp1252, iso-8859-1, latin1). Defaults to utf-8.",
+			},
 		},
 		"required":             []string{"file_path", "old_string", "new_string"},
 		"additionalProperties": false,
@@ -62,6 +68,11 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 	var p EditParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %v", err)
+	}
+
+	enc, err := resolveEncoding(p.Encoding)
+	if err != nil {
+		return nil, err
 	}
 
 	// Validate path against sandbox
@@ -77,16 +88,51 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 		return nil, fmt.Errorf("no changes to apply: old_string and new_string are identical")
 	}
 
-	content, err := os.ReadFile(absPath)
+	f, err := os.Open(absPath)
 	if err != nil {
 		return nil, classifiedErr(err, "failed to read file %s: %v", p.FilePath, err)
 	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, classifiedErr(err, "failed to read file %s: %v", p.FilePath, err)
+	}
+	if info.IsDir() {
+		f.Close()
+		return nil, typedErr(api.ErrIsDirectory, "failed to read file %s: is a directory", p.FilePath)
+	}
+	if info.Size() > maxTextFileBytes {
+		f.Close()
+		return nil, typedErr(
+			api.ErrTooLarge,
+			"file is too large (%d bytes, max %d bytes); use shell tools for large files",
+			info.Size(), maxTextFileBytes,
+		)
+	}
 
-	fileContent := string(content)
+	raw, err := io.ReadAll(io.LimitReader(f, maxTextFileBytes+1))
+	f.Close()
+	if err != nil {
+		return nil, classifiedErr(err, "failed to read file %s: %v", p.FilePath, err)
+	}
+	if int64(len(raw)) > maxTextFileBytes {
+		return nil, typedErr(
+			api.ErrTooLarge,
+			"file is too large (>%d bytes, max %d bytes); use shell tools for large files",
+			maxTextFileBytes, maxTextFileBytes,
+		)
+	}
+
+	decoded, err := decodeStrict(raw, enc)
+	if err != nil {
+		return nil, err
+	}
+
+	fileContent := string(decoded)
 	count := strings.Count(fileContent, p.OldString)
 
 	if count == 0 {
-		return nil, fmt.Errorf("could not find old_string in file. Ensure exact match including whitespace")
+		return nil, fmt.Errorf("could not find old_string in file. Ensure exact match including whitespace (if the file uses CRLF line endings, include \\r\\n in old_string)")
 	}
 
 	if count > 1 && !p.AllowMultiple {
@@ -101,9 +147,14 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 		newContent = strings.Replace(fileContent, p.OldString, p.NewString, 1)
 	}
 
+	encoded, err := encodeStrict(newContent, enc)
+	if err != nil {
+		return nil, err
+	}
+
 	// Atomic write back
 	tmpPath := absPath + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(newContent), 0644); err != nil {
+	if err := os.WriteFile(tmpPath, encoded, 0644); err != nil {
 		return nil, classifiedErr(err, "failed to write temp file for editing: %v", err)
 	}
 

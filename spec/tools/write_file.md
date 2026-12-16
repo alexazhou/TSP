@@ -26,7 +26,7 @@ Use `write_file` to create a new file or replace a file's content in its entiret
 |---|---|---|---|
 | `file_path` | `string` | **Yes** | Destination path. Subject to workspace sandbox. |
 | `content` | `string` | **Yes** | Complete file content to write. Must be the full content — do not use placeholders like `// ... existing code ...`. |
-| `encoding` | `string` \| `null` | No | File encoding. Default: `utf-8`. |
+| `encoding` | `string` \| `null` | No | File encoding. Default: `utf-8`. Supported: `utf-8` (`utf8`), `utf-16le`, `utf-16be`, `gbk` (`gb2312`), `gb18030`, `windows-1252` (`cp1252`), `iso-8859-1` (`latin1`). Bare `utf-16` is rejected. |
 
 ## Response
 
@@ -46,7 +46,7 @@ Use `write_file` to create a new file or replace a file's content in its entiret
 | Field | Type | Description |
 |---|---|---|
 | `file_path` | `string` | The input path as provided. |
-| `written` | `integer` | Number of bytes written. |
+| `written` | `integer` | Number of encoded bytes written to disk. |
 
 ## Implementation Details
 
@@ -71,7 +71,7 @@ Use `write_file` to create a new file or replace a file's content in its entiret
 | Cannot create parent directory (permission denied) | `security/os_denied` | `failed to create directory <dir>: ... permission denied` |
 | Write failure (permission denied) | `security/os_denied` | `failed to write temporary file: ... permission denied` |
 | Write failure (other) | `server/internal_error` | `failed to write temporary file: ...` / `failed to commit file write: ...` |
-| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
+| Invalid / unsupported `encoding`, unencodable char, or invalid params | `protocol/invalid_params` | `unsupported encoding "<name>"...`, `cannot encode character '<c>' (U+XXXX) as <enc>`, or `invalid parameter "<name>": <details>` |
 
 ## Examples
 

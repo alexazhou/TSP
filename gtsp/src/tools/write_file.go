@@ -23,7 +23,7 @@ type WriteFileResult struct {
 
 var WriteFileSchema = api.ToolDefinition{
 	Name:        "write_file",
-	Description: "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Use this tool when you need to create a new file or fully overwrite an existing one",
+	Description: "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with strict character encoding validation\n- Use this tool when you need to create a new file or fully overwrite an existing one",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -38,7 +38,7 @@ var WriteFileSchema = api.ToolDefinition{
 			},
 			"encoding": map[string]interface{}{
 				"type":        []interface{}{"string", "null"},
-				"description": "Optional: The file encoding to use. Defaults to utf-8.",
+				"description": "Optional: The file encoding to use (utf-8, utf-16le, utf-16be, gbk, gb2312, gb18030, windows-1252, cp1252, iso-8859-1, latin1). Defaults to utf-8.",
 			},
 		},
 		"required":             []string{"file_path", "content"},
@@ -53,6 +53,11 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 	var p WriteFileParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %v", err)
+	}
+
+	enc, err := resolveEncoding(p.Encoding)
+	if err != nil {
+		return nil, err
 	}
 
 	// Validate path against sandbox
@@ -76,15 +81,21 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 		return nil, typedErr(api.ErrTooLarge, "content is too large (%d bytes). Maximum allowed is %d bytes. Consider splitting or using 'edit' for partial updates", len(p.Content), maxWriteFileSize)
 	}
 
-	// 2. Ensure parent directory exists (recursive creation)
+	// 2. Encode content strictly before creating directories or temp files
+	encoded, err := encodeStrict(p.Content, enc)
+	if err != nil {
+		return nil, err
+	}
+
+	// 3. Ensure parent directory exists (recursive creation)
 	dir := filepath.Dir(absPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, classifiedErr(err, "failed to create directory %s: %v", dir, err)
 	}
 
-	// 3. Atomic write: write to temp file first
+	// 4. Atomic write: write to temp file first
 	tmpPath := absPath + ".tmp"
-	err = os.WriteFile(tmpPath, []byte(p.Content), 0644)
+	err = os.WriteFile(tmpPath, encoded, 0644)
 	if err != nil {
 		return nil, classifiedErr(err, "failed to write temporary file: %v", err)
 	}
@@ -98,6 +109,6 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 
 	return WriteFileResult{
 		Path:    p.Path,
-		Written: int64(len(p.Content)),
+		Written: int64(len(encoded)),
 	}, nil
 }

@@ -8,7 +8,7 @@
 *   **安全性校验**：
     *   如果 `old_string` 在文件中不存在，工具报错并提示“未找到匹配项”。
     *   如果 `old_string` 在文件中存在多处且未指定 `allow_multiple`，工具报错并提示“匹配项不唯一”，要求代理提供更多上下文。
-*   **原子性与一致性**：保持文件原有的缩进、换行符格式（CRLF/LF）。
+*   **原子性与一致性**：最大支持 **16MB** 文本文件；严格按声明编码（默认 `utf-8`）无损解码、编辑并严格重编码写回，保持文件原有的缩进、BOM 与换行符格式（CRLF/LF；若文件使用 CRLF，请在 `old_string`/`new_string` 中一并包含 `\r\n`）。
 *   **结果反馈**：执行成功后，返回修改位置前后的 Diff 摘要，供代理确认修改逻辑。
 
 ## 3. 参数定义 (JSON)
@@ -17,3 +17,4 @@
 *   `new_string` (string): 替换后的目标文本。
 *   `allow_multiple` (`boolean | null`, 可选): 是否允许替换所有匹配项，默认为 `false`。
 *   `instruction` (`string | null`, 可选): 描述此次修改的意图，用于日志记录。
+*   `encoding` (`string | null`, 可选): 文件编码格式，默认 `utf-8`。支持 `utf-8` (`utf8`)、`utf-16le`、`utf-16be`、`gbk` (`gb2312`)、`gb18030`、`windows-1252` (`cp1252`)、`iso-8859-1` (`latin1`)；不接受裸 `utf-16`。

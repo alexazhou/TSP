@@ -32,6 +32,7 @@ The replacement is **exact** — `old_string` must match the file content charac
 | `new_string` | `string` | **Yes** | The replacement text. May be empty string to delete `old_string`. |
 | `allow_multiple` | `boolean` \| `null` | No | If `true`, replace all occurrences. Default: `false` — fails if more than one occurrence is found. |
 | `instruction` | `string` \| `null` | No | Optional human-readable description of the change (for logging). |
+| `encoding` | `string` \| `null` | No | File encoding. Default: `utf-8`. Supported: `utf-8` (`utf8`), `utf-16le`, `utf-16be`, `gbk` (`gb2312`), `gb18030`, `windows-1252` (`cp1252`), `iso-8859-1` (`latin1`). Bare `utf-16` is rejected. |
 
 ## Response
 
@@ -59,19 +60,22 @@ The replacement is **exact** — `old_string` must match the file content charac
 
 - **Atomic write:** The edited content is written to a `.tmp` file and then renamed, preventing corruption on failure.
 - **Uniqueness check:** By default, the tool counts occurrences of `old_string` before replacing. If multiple are found and `allow_multiple` is `false`, the request is rejected — this prevents accidental mass changes.
+- **Strict encoding & BOM/CRLF preservation:** Files up to 16 MB are decoded strictly (valid UTF-8 or lossless round-trip in the specified `encoding`), edited in Unicode, and re-encoded strictly before writing. Existing BOM and line endings (`\r\n` vs `\n`) are preserved.
 
 ## Error Cases
 
 | Condition | Error code | Error message |
 |---|---|---|
-| `old_string` not found | `server/internal_error` | `could not find old_string in file. Ensure exact match including whitespace` |
+| `old_string` not found | `server/internal_error` | `could not find old_string in file. Ensure exact match including whitespace (if the file uses CRLF line endings, include \r\n in old_string)` |
 | `old_string` found multiple times (and `allow_multiple` is false) | `server/internal_error` | `found <N> occurrences of old_string. Please provide more context or set 'allow_multiple' to true` |
 | `old_string` equals `new_string` | `server/internal_error` | `no changes to apply: old_string and new_string are identical` |
 | File not found | `resource/not_found` | `failed to read file <path>: ...` |
-| Path is a directory | `resource/is_directory` | `failed to read file <path>: ... is a directory` |
+| Path is a directory | `resource/is_directory` | `failed to read file <path>: is a directory` |
+| File exceeds 16 MB | `resource/too_large` | `file is too large (<N> bytes, max 16777216 bytes); use shell tools for large files` |
+| Invalid UTF-8 or non-round-trip encoding | `resource/unsupported_format` | `file is not valid utf-8...` / `file cannot be losslessly decoded as <enc>...` |
 | Permission denied | `security/os_denied` | `failed to read file <path>: ... permission denied` |
 | Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
-| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
+| Invalid / unsupported `encoding`, unencodable char, or invalid params | `protocol/invalid_params` | `unsupported encoding "<name>"...`, `cannot encode character '<c>' (U+XXXX) as <enc>`, or `invalid parameter "<name>": <details>` |
 
 ## Examples
 

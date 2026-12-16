@@ -7,16 +7,15 @@
 
 ## 2. 核心功能效果
 *   **切片读取 (Line-based Slicing)**：支持通过 `start_line` 和 `end_line` 参数只读取文件的特定部分。这是阅读大型源码库或日志文件的唯一安全方式。
-*   **自动保护机制**：
-    *   **默认大小限制**：未指定范围（全量读取）时，文件超过 **25KB** 仅返回开头约 **1KB**，并置 `truncated: true` 附加提示；分页需用 `start_line`/`end_line` 或 `grep_search`。
-    *   **二进制保护**：自动识别二进制文件，防止乱码数据充斥上下文。
+*   **大小与编码保护**：最大支持 **16MB** 文本文件（超出返回 `resource/too_large`）；未指定范围（全量读取）时，文件超过 **25KB** 仅返回开头约 **1KB**（按 UTF-8 rune 边界对齐，截断提示中的文件字节数仍为原始 `info.Size()`），并置 `truncated: true` 附加提示；非全量截断路径下单行超过 **2000** 个 Unicode 字符会按 rune 边界截断并置 `truncated: true`。
+*   **严格编码与二进制保护**：默认按严格 UTF-8 校验，拒绝非法 UTF-8 字节与前 512B 二进制文件；支持显式 `encoding`（`utf-8` / `utf-16le` / `utf-16be` / `gbk` / `gb2312` / `gb18030` / `windows-1252` / `cp1252` / `iso-8859-1` / `latin1`）并做无损往返校验。
 *   **格式支持**：支持读取文本、Markdown、JSON 以及图片/PDF（如果底层模型支持多模态）。
 
 ## 3. 参数定义 (JSON)
 *   **`file_path`** (string): 文件的绝对路径。
 *   **`start_line`** (`integer | null`, 可选): 读取的起始行号（从 1 开始）。
 *   **`end_line`** (`integer | null`, 可选): 读取的结束行号（闭区间）。
-*   **`encoding`** (`string | null`, 可选): 文件编码格式，默认 `utf-8`。
+*   **`encoding`** (`string | null`, 可选): 文件编码格式，默认 `utf-8`。支持 `utf-8` (`utf8`)、`utf-16le`、`utf-16be`、`gbk` (`gb2312`)、`gb18030`、`windows-1252` (`cp1252`)、`iso-8859-1` (`latin1`)；不接受裸 `utf-16`。
 *   整数字段接受等值写法（`2.0` / `2e0` / `1.5e1`）：校验前会无损转换为十进制整数字面量再交给 handler；非整数（`2.5`）与超出 Go `int` 范围的值拒绝（`protocol/invalid_params`）。详见 `spec/Protocol.zh.md` §4.2.1。
 
 ## 4. 返回值 (JSON)
@@ -27,14 +26,16 @@
   "content": "   1│package main\n   2│\n   3│import (\n   4│    \"fmt\"\n",
   "total_lines": 171,
   "start_line": 1,
-  "end_line": 50
+  "end_line": 50,
+  "encoding": "utf-8"
 }
 ```
 
 *   **`content`**：读取范围内每行都以 `%4d│` 前缀标注**文件实际行号**（如 `"   12│code"`），方便模型引用具体行。
 *   **`total_lines`**：文件总行数。
 *   **`start_line` / `end_line`**：本次实际返回的行区间（1-based）。
-*   **`truncated`**：全量读取超过 25KB 时置 `true`（仅返回开头约 1KB，末尾附截断提示）；否则省略。
+*   **`truncated`**：全量读取超过 25KB 或单行超过 2000 字符时置 `true`；否则省略。
+*   **`encoding`**：实际使用的归一化编码名（如 `"utf-8"`、`"gbk"`）。
 
 > **edit 提示**：行号前缀仅用于引用定位。调用 `edit` 时，`old_string` 使用**不带前缀**的纯净文本。
 >

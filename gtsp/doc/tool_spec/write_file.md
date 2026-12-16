@@ -14,4 +14,4 @@
 ## 3. 参数定义 (JSON)
 *   **`file_path`** (string): 文件的绝对路径。
 *   **`content`** (string): 要写入的完整文本内容。
-*   **`encoding`** (`string | null`, 可选): 文件编码格式，默认 `utf-8`。
+*   **`encoding`** (`string | null`, 可选): 文件编码格式，默认 `utf-8`。支持 `utf-8` (`utf8`)、`utf-16le`、`utf-16be`、`gbk` (`gb2312`)、`gb18030`、`windows-1252` (`cp1252`)、`iso-8859-1` (`latin1`)；不接受裸 `utf-16`。包含目标编码无法表示的字符时将返回 `protocol/invalid_params` 并点名字符。返回值 `written` 为编码后的实际写入字节数。

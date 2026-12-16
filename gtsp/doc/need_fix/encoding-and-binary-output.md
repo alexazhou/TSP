@@ -1,140 +1,123 @@
-# 命令输出不保证是 UTF-8（待决策）
+# 编码与非 UTF-8 字节处理问题梳理
 
-> **状态**：问题记录 + 待决策项（未实施）
-> **来源**：Operator 2026-11-15 提问引出；缺陷部分已修（见 §3）
-> **撰写日期**：2026-11-15
-
----
-
-## 1. 问题
-
-`execute_bash` / `process_output` 的 `stdout` / `stderr` 是**字节流**，**不保证是 UTF-8**；而 TSP 的结果字段是 JSON 字符串，**只能承载文本**。两者之间必然有损，且损失发生在协议层（JSON 序列化），不在 buffer 层。
+> **状态**：`read_file` / `edit` / `write_file` 文本编码与截断已修复（见 `improve.md`）；`grep_search` 与进程输出部分保留待办（D3 涉及 `read_file`/`edit`/`write_file` 的编码往返已查证并修复）
+> **更新日期**：2026-12-17
 
 ---
 
-## 2. 事实
+## 一、第一性原理：本质矛盾是什么？
 
-### 2.1 stdout 没有编码属性（实测，macOS）
+TSP 工具集横跨两个数据模型完全不同的世界：
 
-stdout 是 fd 1，内核只搬字节。编码由**程序 + locale 环境**决定，与 bash 无关（shell 不转码）。
+1. **操作系统层是「无标签的原始字节流（`[]byte`）」**
+   - 磁盘文件、子进程管道（`stdout` / `stderr`）本质上只存储和搬运字节，**自身不携带编码元数据**（除少数带 BOM 的文件外）。
+   - 实际字节编码取决于历史文件格式（UTF-8、GBK/GB18030、Big5、Shift-JIS、UTF-16LE/BE、Latin-1 等）、运行环境（Unix 的 `LANG`/`LC_*`，Windows 的活动代码页如 CP936），或者干脆是非文本的二进制数据。
+2. **TSP 协议与大模型层是「严格的 UTF-8 文本（JSON `string`）」**
+   - TSP 基于 JSON（RFC 8259）通信，协议字段只能承载合法的 Unicode 字符序列。
+   - Go 标准库 `encoding/json` 在序列化 `string` 时，遇到任何不构成合法 UTF-8 的字节，都会**静默、不可逆地替换为 `U+FFFD`（``，UTF-8 编码 `EF BF BD`，1 字节膨胀为 3 字节）**。
 
-同一台机器、同一个程序（`python3 -c 'print("中")'`），只改 locale：
-
-| `LC_ALL` | `sys.stdout.encoding` | 实际输出字节 |
-|---|---|---|
-| `en_US.UTF-8` | `utf-8` | `e4 b8 ad`（UTF-8 的「中」） |
-| `LC_ALL=C` | `utf-8`（Python 3.7+ PEP 538 强转 C.UTF-8） | `e4 b8 ad` |
-| `zh_CN.GBK` | `gbk` | **`d6 d0`（GBK 的「中」，不是 UTF-8）** |
-| `en_US.ISO8859-1` | `iso8859-1` | 对应单字节编码 |
-
-`LC_ALL=C` 下并非所有工具都像 Python 那样强转 UTF-8——Perl / 部分 GNU 工具会退化成 ASCII，非 ASCII 变 `?` 或转义序列。
-
-第三类更彻底：`cat <二进制文件>`、`gzip`、`base64 -d` 的输出**在任何 locale 下都不是文本**。
-
-**平台差异（⚠️ Windows 部分未实测）**：
-- Linux/macOS：locale（`LANG` / `LC_ALL` / `LC_CTYPE`）
-- Windows：**代码页**。简体中文默认 OEM CP936（GBK）；输出重定向到管道时很多原生程序按 ANSI/OEM 代码页吐字节。`chcp 65001` 只对尊重代码页的程序生效；PowerShell 5.1 的 `>` 默认 UTF-16LE，PS 7 默认 UTF-8。现代运行时（Go / Rust / Node / .NET Core）多数默认 UTF-8。
-
-**我们环境的实测事实**：gtsp 拉起的 shell 里 `LANG` / `LC_*` **全部未设置**（等价 C locale）——locale 敏感工具的行为与用户在终端里手动跑可能不一致。
-
-### 2.2 JSON 层把非 UTF-8 字节变成 U+FFFD（实测）
-
-`encoding/json` 序列化时把**每个**非法 UTF-8 字节替换成 U+FFFD（`EF BF BD`）：**1 B → 3 B**，长度膨胀且不可逆。
-
-```
-命令 printf 'a\270\255b\n'    → JSON "stdout":"a\xef\xbf\xbd\xef\xbf\xbdb\n"  （2 个坏字节 → 2 个 U+FFFD）
-命令 printf 'a\344\270\255b\n' → JSON "stdout":"a\xe4\xb8\xadb\n"            （合法 UTF-8 原样通过）
-```
-
-⇒ **二进制输出的「字节精确回传」在协议层就不可能**，与 buffer 实现无关。
+**推论**：在「原始字节 `[]byte`」进入「JSON `string`」的边界上，如果工具层既不做**编码转换（Codec）**，也不做**可逆转义回退（如 `\xNN` / Base64）**，那么只有两种结局——要么被粗暴拦截报错，要么在 JSON 层发生静默的数据损坏（变成 ``），导致 Agent 读不懂、搜不到、改不了。
 
 ---
 
-## 3. 相关缺陷：流起点曾被当成「切在字符中间」（已修 `22231ff`）
+## 二、Agent 使用时遇到的具体问题
 
-`ProcBuffer.alignCeilLocked` 原本从 `offset 0` 起就跳过 UTF-8 continuation byte（0x80–0xBF），把流开头当成「切在字符中间」——但流起点根本没有「前一个字符」可归属，首字节可以是任意字节。
+以下按 Agent 在实际调用工具时会遭遇的现象逐条归纳，并给出对应的代码根因。
 
-`b4b4b49` 实测（`printf '\200\200…abcdef\n'`，前导 N 个 0x80）：
+### 问题 1：读取非 UTF-8 文本文件时，被误判为二进制文件直接拒读
 
-| 前导长度 | 旧输出 | `stdout_overflow` | 新（`22231ff`） |
-|---|---|---|---|
-| 2 | `... (2 bytes earlier output evicted by buffer) ...` | 未置位 | 无 marker，字节全保留 |
-| 10 | `... (10 bytes …) ...` | 未置位 | 无 marker，字节全保留 |
-| 100 | `... (100 bytes …) ...` | 未置位 | 无 marker，字节全保留 |
-
-三个症状：① 字节**永久丢失**（起点跳过没有「上一页」能补回，与终点 trim 不同）；② 被误标成「buffer evicted」；③ `truncated = clipped || overflow` 不覆盖对齐跳过 ⇒ 聚合标志与 marker 文案矛盾。
-
-**修复**：`alignCeilLocked` 在 `offset <= 0` 直接返回——流起点天然是字符边界。终点策略（`utf8Ceil` + `trimPartialRuneSuffix`）不动，因为终点裁剪**可恢复**（下一页能补读）。
-
-**一个曾被写错的上界**：早期文档称「最多丢 1–3 B」，理由「UTF-8 一个字符最多 4 字节」。该推理只对「有 lead byte 的序列」成立；**流开头的 continuation run 没有 lead byte，长度任意**（实测 100 B 也能全丢）。
-
-### 3.1 残留（pre-existing，未修）
-
-1. **前导非法 run 超过一页时仍会丢**：prefix 第一页读完（约 50 KB）后 `next` 落在 run 中间，下一页 `alignCeil(offset > 0)` 把 run 剩余整段跳过。实测（`abc` + 10×`\270` + `defg`，小窗口）会丢 4–7 B；生产中页预算 50944 B，故需要 **> 50 KB 的连续 continuation 字节**才可达。**新旧代码读数逐条相同**（skip 7/6/7/6/4）⇒ 不是流起点修复引入的。
-   **只在显式分页读路径可见**（`process_output` 带 `stdout_offset` 的翻页，或 tail 分页）；同步 `execute_bash` 的 Head+Tail 一次取整段时从 `start=0` 读起、不做起点对齐，因此不体现为「跳过」（那里丢中段由 `N bytes omitted` marker 记账，属另一条路径）。
-2. **非法字节在流中间时**：跨页跳过的是「该 run 在页边界之后的剩余部分」，实际通常 1–3 B（页 50944 B）。与「合法 UTF-8 分页必须 rune 对齐」互斥，只能文档化。
-3. **非 UTF-8 文本（如 GBK）仍然是乱码**：buffer 不再丢字节，但 JSON 会把 GBK 双字节变成两个 U+FFFD，用户看到满屏 `�`。
-4. **二进制输出语义上不适合走 stdout**：正确做法是写文件 + `read_file`，或 base64。
+- **Agent 看到的现象**：
+  调用 `read_file` 读取 GBK / Big5 / Shift-JIS 编码的源码或日志，或读取 UTF-16LE 文件（例如 Windows PowerShell 5.1 默认 `>` 重定向生成的文件）时，拿不到任何内容，直接收到报错：
+  `file appears to be binary and cannot be read as text`。
+- **原因**：
+  1. `gtsp/src/tools/read_file.go` 的 `isBinary` 读取文件前 512 字节做启发式检查：
+     - 只要包含任意 `0x00` 字节（UTF-16 / UTF-32 文本必然包含），立即判定为二进制；
+     - 只要前 512 字节内 `utf8.DecodeRune` 解码失败的单字节数 `> 10`（超过约 5 个 GBK 汉字即触发），立即判定为二进制。
+  2. 实现上将「非 UTF-8 编码文本」直接等同于「二进制文件」，既没有识别 BOM，也没有结合编码参数做解码尝试。
 
 ---
 
-## 4. 待决策项
+### 问题 2：显式传入 `encoding` 参数读写文件时，参数静默失效
 
-### D1｜是否引入编码自动识别 / 转码？
-
-**检测本身可行但不可靠**：字节流无编码标识（除 BOM），只能靠启发式（编码合法性 + 字节频率统计，Mozilla universalchardet 系）：
-- 短输出（几百字节、纯 ASCII 前缀）几乎测不准；GBK / GB18030 / Big5 / Shift-JIS 互有重叠；
-- **误判代价不对称**：二进制误判成 GBK 再转码，会产出「看起来像文本」的垃圾，**比 U+FFFD 更难发现**；
-- Go 标准库只有转码（`golang.org/x/text/encoding`），**没有检测**；检测需第三方库（如 `saintfish/chardet`、`gogs/chardet`）。⚠️ 准确率/性能/体积影响**未评估**。
-
-**真正的坎是分页契约**：`stdout_offset` / `EvictedBytes` / 512 KB ring 容量全以**原始字节**为单位，转码会改变字节数（GBK「中」2 B → UTF-8 3 B，+50%）：
-
-| 方案 | 后果 |
-|---|---|
-| buffer 存原始字节，输出时转码 | 每页转码后长度不定，**跨页可能切断字符**；marker 里 `N bytes remaining` 指原始还是转码后？两套数并存 ⇒ 调用方必然算错游标 |
-| buffer 存转码后 UTF-8 | 写者/读者字节数不一致；ring 的 512 KB 覆盖量随内容膨胀，`EvictedBytes` 失去物理含义 |
-
-叠加流式特性：溢出后流的前半已丢，检测只能看残留部分；一条流前后编码不同（少见但存在）无法处理。
-
-**可选分层**：
-
-| 层 | 内容 | 契约风险 | 建议 |
-|---|---|---|---|
-| **L0** | 只识别、只报告、不转码：结果加诊断字段（如 `stdout_encoding_hint: "utf-8" \| "likely-non-utf8" \| "binary"`），`utf8.Valid` + 可打印比例即可 | **零**（offset 语义不动） | 推荐先做 |
-| **L1** | 仅当 `!utf8.Valid` 时跑检测把结论放进 hint；另给**显式**参数 `encoding: "gbk"` 由调用方主动要求转码（游标仍指原始流） | 中（需写清两套语义） | 有真实场景再做 |
-| **L2** | 默认自动转码成 UTF-8 | **高**（offset/容量/marker 三处契约 + 误判不可逆） | 不建议 |
-
-**更划算的落点**：编码检测放 `read_file` 比放输出路径安全得多——它没有分页游标语义。
-
-### D2｜Windows 行为实测
-代码页、`chcp 65001`、PowerShell 重定向、busybox `ash` 在 Windows 的编码行为**全部未实测**，需有 Windows 环境的人验证。
-
-### D3｜`read_file` 侧是否已有编码处理
-未查证。若要做 L0/L1 必须先查这一处（D1 的「更划算落点」依赖它）。
-
-### D4｜spec 措辞限定
-[`spec/tools/execute_bash.md`](../../spec/tools/execute_bash.md) 有句「the stream head is never treated as mid-character … all leading bytes are returned」，严格说需要限定「前导非法 run 不超过一页」（见 §3.1 第 1 条）。纯措辞微调。
+- **Agent 看到的现象**：
+  Agent 根据 `read_file` 和 `write_file` 的 Schema 说明显式传入 `encoding`（如 `{"file_path": "a.txt", "encoding": "gbk"}`）：
+  - 调用 `read_file` 时，依然报错 `file appears to be binary` 或返回乱码；
+  - 调用 `write_file` 时，依然按 UTF-8 字节写入磁盘，覆盖破坏原文件的目标编码；
+  - 即便传入不存在的编码名（如 `"encoding": "invalid"`）也不会报错，Agent 误以为编码参数已生效。
+- **原因**：
+  `read_file.go`（`ReadFileParams.Encoding`）与 `write_file.go`（`WriteFileParams.Encoding`）仅在参数结构体、JSON Schema 和协议文档（`spec/tools/read_file.md`、`spec/tools/write_file.md`）中声明了 `encoding` 字段，但 `ReadFileHandler` 和 `WriteFileHandler` 的实现中**完全没有读取、校验或使用该字段**，底层没有任何转码逻辑。
 
 ---
 
-## 5. 使用告诫（已写入 spec）
+### 问题 3：遇到解码失败的字节时，Agent 只看到不可逆的 ``，没有字符串编码回退
 
-- 需要文本稳定时，**在命令里自己钉编码**：Unix `LC_ALL=C.UTF-8`（+ Python `PYTHONIOENCODING=utf-8`）；Windows `chcp 65001 >nul &` 前缀，或选支持 `--encoding utf-8` 的工具。
-- **二进制不要走 stdout**：写文件 + `read_file`，或 base64。
-- 看到 `U+FFFD`（`�`）= 「这里有非 UTF-8 字节」，不是「输出被截断」。
+- **Agent 看到的现象**：
+  在以下场景中，Agent 拿到的文本会出现大量 ``（`U+FFFD`）：
+  - `read_file` 读取「前 512 字节主要是 ASCII、512 字节之后才有 GBK 中文」或「前 512 字节内非 UTF-8 字节 `≤ 10`」的文件；
+  - `execute_bash` / `process_output` 执行产生非 UTF-8 输出的命令（如 `LC_ALL=zh_CN.GBK`、Windows CP936 原生命令输出中文，或命令输出含少量二进制字节）；
+  - `grep_search` 用 ASCII 关键词命中了含非 UTF-8 注释的代码行。
+  Agent 无法从 `` 得知原始字节到底是什么（例如 `\xd6\xd0` 和 `\xba\xc3` 都会变成相同的 ``），响应中也没有任何诊断字段提示「发生了非 UTF-8 字节损坏」，极易误判为文件本身存的就是乱码或输出被截断。
+- **原因**：
+  1. **缺少可逆回退表示**：各工具在组装返回结果时，均直接将原始 `[]byte` 转为 Go `string`，对解码失败的字节没有回退为可逆的字符串表示（例如 `\xNN` 十六进制转义），也没有附带编码状态元数据。
+  2. **JSON 序列化有损替换**：结果进入 `encoding/json` 序列化时，所有非法 UTF-8 字节被统一替换成 `U+FFFD`（`EF BF BD`），信息永久丢失。
+  3. **子进程默认环境放大了触发率**：`gtsp` 启动 shell 时未设置 `LANG` / `LC_*`（Unix 下退化为 `C` locale，Windows 下受系统默认代码页影响），使 locale 敏感工具更容易吐出非 UTF-8 字节。
 
 ---
 
-## 6. 复现命令
+### 问题 4：对含非 UTF-8 字符的文件先 `read_file` 再 `edit`，匹配失败或造成混合编码
 
-```bash
-# locale 影响同一程序的输出字节（macOS 实测）
-LC_ALL=zh_CN.GBK   python3 -c 'print("中")' | od -An -tx1    # d6 d0
-LC_ALL=en_US.UTF-8 python3 -c 'print("中")' | od -An -tx1    # e4 b8 ad
+- **Agent 看到的现象**：
+  Agent 用 `read_file` 读出某段代码（其中非 UTF-8 字符已变成 ``），复制该片段作为 `old_string` 调用 `edit` 时，收到报错：
+  `could not find old_string in file. Ensure exact match including whitespace`。
+  若 Agent 绕开乱码行、只匹配相邻的纯 ASCII 行并写入带中文的 `new_string`，修改虽能成功，但磁盘文件会变成「原有 GBK + 新增 UTF-8」的混合损坏编码。
+- **原因**：
+  1. `read_file` 给 Agent 的文本已被 JSON 层替换为 `U+FFFD`（`EF BF BD`），而 `edit.go`（`EditHandler`）通过 `os.ReadFile` 读取磁盘上的原始字节与 `old_string` 做逐字节匹配（`strings.Count`），两边字节序列不一致，必然匹配失败。
+  2. `edit` 工具本身既无 `encoding` 参数，也不感知原文件编码，写入的 `new_string` 永远是 UTF-8 字节。
 
-# JSON 层 U+FFFD（经 gtsp stdio JSON-RPC）
-printf 'a\270\255b\n'    # → "stdout":"a\xef\xbf\xbd\xef\xbf\bdb\n"
+---
 
-# 前导 continuation run（旧版 b4b4b49 会丢并误报 evicted；22231ff 起保留）
-printf '\200\200…\200abcdef\n'
-```
+### 问题 5：用 `grep_search` 搜索非 UTF-8 文件中的非 ASCII 词条时静默漏检
+
+- **Agent 看到的现象**：
+  工作区存在 GBK 或 UTF-16 编码的源码/配置文件，Agent 调用 `grep_search` 搜索中文关键词，返回 `matches: []`（0 命中且无任何告警），导致 Agent 误判项目中不存在相关逻辑。
+- **原因**：
+  `grep_search` 接收的 `pattern` 来自 JSON 请求，固定为 UTF-8 编码；而 `gtsp/src/tools/grep_search.go` 的 `searchInFile` 直接用 `bufio.Scanner` 按文件原始字节与 UTF-8 的 `pattern` 匹配，未做任何编码识别或转换，非 ASCII 字符字节完全对不上。
+
+---
+
+### 问题 6：按字节截断或跨页对齐时，把合法字符切碎或静默跳过非法字节
+
+- **Agent 看到的现象**：
+  1. **合法 UTF-8 大文件截断尾部出现 ``**：不传行号全量 `read_file` 一个 `> 25 KB` 的合法 UTF-8 多语言文件时，返回的约 1 KB 内容末尾可能出现半个字符变成的 ``。
+  2. **`process_output` 分页读取时跨页字节丢失**：命令输出包含非 UTF-8 数据且跨越多页（每页约 50 KB）时，翻页边界处的若干 continuation 字节（`0x80`–`0xBF`）会在下一页被静默跳过（包括流开头若有 `> 50 KB` 的连续 continuation 字节，第二页起剩余部分会被整段跳过）。
+- **原因**：
+  1. `read_file.go` 的 `appendNumberedLine` 在达到 `truncatedReturnBytes`（1024 B）上限时，直接做字节切片 `line[:avail]`，没有回退到合法 UTF-8 rune 边界，切断的多字节字符残片在 JSON 序列化时变成 `U+FFFD`。
+  2. `gtsp/src/api/process.go` 的 `ProcBuffer.alignCeilLocked` 虽已修复 `offset == 0` 流起点不跳过 continuation 字节（`22231ff`），但在显式翻页（`offset > 0`）时为防止合法 UTF-8 跨页切半个字符，仍会跳过页首连续的 `0x80`–`0xBF`；若原始流在该位置本就是非 UTF-8 字节，这些字节既不在上一页完整呈现，也在下一页被跳过。
+
+---
+
+### 问题 7：缺少读取原始字节的兜底手段，现有文档提示与实际行为矛盾
+
+- **Agent 看到的现象**：
+  当命令输出二进制或未知编码数据时，`spec/tools/process_output.md` 提示 Agent「不要走 stdout，应写文件再用 `read_file` 读取，或用 `base64`」；但 Agent 一旦真把数据写成文件并调用 `read_file`，立刻触发问题 1 被 `isBinary` 拒绝读取，只能被迫再次调用 `execute_bash` 运行 `base64` / `xxd` / `python` 自救。
+- **原因**：
+  除图片专用的 `read_image` 外，工具集没有提供通用的二进制/原始字节读取模式（或转义回退模式），而 `process_output.md` 的规避建议忽略了 `read_file` 会拦截二进制及非 UTF-8 文件的事实。
+
+---
+
+## 三、后续解决方向（约束与分层参考）
+
+文件类工具与进程流式工具的契约约束不同，设计时应拆开处理：
+
+1. **文件类工具（`read_file` / `write_file` / `edit` / `grep_search`）：无字节游标包袱，适合直接补齐编码能力**
+   - **真正实现 `encoding` 参数**：基于 `golang.org/x/text/encoding` 支持显式指定常见编码（UTF-8、UTF-16LE/BE、GBK/GB18030、Big5、Shift-JIS、ISO-8859-1 等），传入未知编码名时明确报错。
+   - **BOM 优先 + 区分「非 UTF-8 文本」与「二进制」**：先检测 UTF-8 / UTF-16 / UTF-32 BOM；无 BOM 且非合法 UTF-8 时，先区分含 `\x00`/控制字符的真二进制与高字节编码文本。
+   - **解码失败的可逆回退与明确提示**：未指定 `encoding` 且遇到非法 UTF-8 字节时，要么在返回结构中给出明确的编码告警/疑似编码提示并引导 Agent 传 `encoding` 重读，要么对局部坏字节采用可逆转义（如 `\xNN`）而非任由 JSON 变成不可逆的 ``；`edit` 需能保持原文件编码写回。
+   - **修正截断边界**：`read_file` 的 `appendNumberedLine` 在字节截断时退回到 UTF-8 rune 边界。
+
+2. **进程输出工具（`execute_bash` / `process_output`）：受限于原始字节分页游标，不宜默认自动转码**
+   - **核心约束**：`stdout_offset`、`EvictedBytes` 与 512 KB 环形缓冲区容量均以**原始字节数**为契约；若在缓冲区或输出层默认转码（如 GBK 2 B → UTF-8 3 B），会导致字节数膨胀、游标错位及跨页切字。
+   - **可行分层**：
+     - **L0（零契约风险，优先）**：只检测不转码——当输出含非 UTF-8 字节时，在结果中增加诊断字段（如 `stdout_encoding_hint: "non-utf8"` 或非法字节计数），避免 Agent 把 `` 误判为截断或原文字面量；同时修正 `spec/tools/process_output.md` 中「写文件再用 `read_file` 读二进制」的矛盾建议（改为引导 `base64` / `xxd` 或专用工具）。
+     - **L1（按需显式转码）**：仅在调用方显式传参请求转码，或明确约定游标仍指向原始字节流的前提下提供转码能力。
+     - **平台实测补齐**：Windows 下默认代码页（CP936）、PowerShell 重定向与内置 shell 的实际输出编码行为需在 Windows 环境专项验证。

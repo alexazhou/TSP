@@ -30,7 +30,7 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 | `file_path` | `string` | **Yes** | Path to the file to read. Subject to workspace sandbox. |
 | `start_line` | `integer` \| `null` | No | 1-based line number to start reading from. Default: `1`. |
 | `end_line` | `integer` \| `null` | No | 1-based line number to stop reading at (inclusive). Default: end of file, capped at `start_line + 499`. |
-| `encoding` | `string` \| `null` | No | File encoding. Default: `utf-8`. |
+| `encoding` | `string` \| `null` | No | File encoding. Default: `utf-8`. Supported: `utf-8` (`utf8`), `utf-16le`, `utf-16be`, `gbk` (`gb2312`), `gb18030`, `windows-1252` (`cp1252`), `iso-8859-1` (`latin1`). Bare `utf-16` is rejected. |
 
 > **Integer parameters** (`integer | null`): an exactly equal decimal or exponent form (`2.0`, `2e0`, `1.5e1`) is converted losslessly before validation and the tool receives the integer; non-integral values (`2.5`) and out-of-range values are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).
 
@@ -45,7 +45,8 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
         "content": "   1│package main\n   2│\n   3│import (\n   4│    \"fmt\"\n",
         "total_lines": 171,
         "start_line": 1,
-        "end_line": 50
+        "end_line": 50,
+        "encoding": "utf-8"
     }
 }
 ```
@@ -59,21 +60,22 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 | `total_lines` | `integer` | Total number of lines in the file. |
 | `start_line` | `integer` | Actual start line returned. |
 | `end_line` | `integer` | Actual last line returned. |
-| `truncated` | `boolean` | `true` when the file exceeded the full-read size limit and `content` was truncated to the first ~1 KB. Omitted when `false`. |
+| `truncated` | `boolean` | `true` when the file exceeded the full-read size limit (25 KB) or any returned line exceeded 2000 characters. Omitted when `false`. |
+| `encoding` | `string` | Normalized encoding name used to decode the file (e.g. `"utf-8"`, `"gbk"`). |
 
 > **Note for `edit`**: the line-number prefix is for reference only. When using the [`edit`](./edit.md) tool, provide the exact text **without** the prefix.
 
-> **Truncation**: a full read (no `start_line`/`end_line`) of a file larger than 25 KB returns only the first ~1 KB of `content`, sets `truncated: true`, and appends a notice with the file size. Use `start_line`/`end_line` or [`grep_search`](./grep_search.md) to page through large files.
+> **Truncation**: a full read (no `start_line`/`end_line`) of a file larger than 25 KB returns only the first ~1 KB of `content` (aligned to UTF-8 rune boundaries), sets `truncated: true`, and appends a notice with the raw file size (`info.Size()`). Use `start_line`/`end_line` or [`grep_search`](./grep_search.md) to page through large files. In non-full-truncated reads, individual lines exceeding 2000 Unicode characters are truncated at rune boundaries with `... [line truncated: first 2000 of N chars shown]` and `truncated: true`.
 
 ## Safety Limits
 
 | Limit | Value | Behavior on Exceed |
 |---|---|---|
-| Full-read file size | 25 KB | Truncated to the first ~1 KB, sets `truncated: true` |
+| Max file size | 16 MB | Rejected with `resource/too_large` (use `grep_search` or shell tools) |
+| Full-read file size | 25 KB | Truncated to the first ~1 KB (rune-aligned), sets `truncated: true` |
+| Max line length | 2000 chars | Truncated to first 2000 Unicode characters, sets `truncated: true` |
 | Max lines per call | 500 lines | Silently capped (use `start_line`/`end_line` to page) |
-| Binary files | — | Rejected: `file appears to be binary and cannot be read as text` |
-
-Binary detection checks for null bytes and excessive invalid UTF-8 sequences in the first 512 bytes of the file.
+| Encoding & binary files | Strict | UTF-8 path checks first 512 B for binary NUL/invalid bytes and validates full-file UTF-8; non-UTF-8 paths require lossless round-trip decoding |
 
 ## Error Cases
 
@@ -81,11 +83,13 @@ Binary detection checks for null bytes and excessive invalid UTF-8 sequences in 
 |---|---|---|
 | File not found | `resource/not_found` | `file not found: <path>` |
 | Path is a directory | `resource/is_directory` | `path is a directory: <path>` |
-| File is binary | `resource/unsupported_format` | `file appears to be binary and cannot be read as text` |
+| File exceeds 16 MB | `resource/too_large` | `file is too large (<N> bytes, max 16777216 bytes); use 'grep_search' or shell tools instead` |
+| File is binary (UTF-8 path) | `resource/unsupported_format` | `file appears to be binary and cannot be read as text` |
+| Invalid UTF-8 or non-round-trip encoding | `resource/unsupported_format` | `file is not valid utf-8...` / `file cannot be losslessly decoded as <enc>...` |
 | `start_line` beyond EOF | `server/internal_error` | `start_line (<N>) is beyond total lines (<M>)` |
 | Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
 | Permission denied | `security/os_denied` | `error opening file: ... permission denied` |
-| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
+| Invalid / unsupported `encoding` or params | `protocol/invalid_params` | `unsupported encoding "<name>"...` or `invalid parameter "<name>": <details>` |
 
 ## Examples
 

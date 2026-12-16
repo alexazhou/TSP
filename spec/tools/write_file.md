@@ -62,12 +62,16 @@ Use `write_file` to create a new file or replace a file's content in its entiret
 
 ## Error Cases
 
-| Condition | Error message |
-|---|---|
-| Content exceeds 100 KB | `content is too large (<N> bytes). Maximum allowed is 102400 bytes...` |
-| Path outside workspace | `security error: path "..." is outside of workspace root "..."` |
-| Cannot create parent directory | `failed to create directory <dir>: ...` |
-| Write failure | `failed to write temporary file: ...` |
+| Condition | Error code | Error message |
+|---|---|---|
+| Content exceeds 100 KB | `resource/too_large` | `content is too large (<N> bytes). Maximum allowed is 102400 bytes...` |
+| Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
+| Target path is an existing directory | `resource/is_directory` | `path is a directory: <path>` |
+| Cannot create parent directory (a path component is a file) | `resource/not_found` | `failed to create directory <dir>: ... not a directory` |
+| Cannot create parent directory (permission denied) | `security/os_denied` | `failed to create directory <dir>: ... permission denied` |
+| Write failure (permission denied) | `security/os_denied` | `failed to write temporary file: ... permission denied` |
+| Write failure (other) | `server/internal_error` | `failed to write temporary file: ...` / `failed to commit file write: ...` |
+| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
 ## Examples
 

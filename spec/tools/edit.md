@@ -62,13 +62,16 @@ The replacement is **exact** — `old_string` must match the file content charac
 
 ## Error Cases
 
-| Condition | Error message |
-|---|---|
-| `old_string` not found | `could not find old_string in file. Ensure exact match including whitespace` |
-| `old_string` found multiple times (and `allow_multiple` is false) | `found <N> occurrences of old_string. Please provide more context or set 'allow_multiple' to true` |
-| `old_string` equals `new_string` | `no changes to apply: old_string and new_string are identical` |
-| File not found | `failed to read file <path>: ...` |
-| Path outside workspace | `security error: path "..." is outside of workspace root "..."` |
+| Condition | Error code | Error message |
+|---|---|---|
+| `old_string` not found | `server/internal_error` | `could not find old_string in file. Ensure exact match including whitespace` |
+| `old_string` found multiple times (and `allow_multiple` is false) | `server/internal_error` | `found <N> occurrences of old_string. Please provide more context or set 'allow_multiple' to true` |
+| `old_string` equals `new_string` | `server/internal_error` | `no changes to apply: old_string and new_string are identical` |
+| File not found | `resource/not_found` | `failed to read file <path>: ...` |
+| Path is a directory | `resource/is_directory` | `failed to read file <path>: ... is a directory` |
+| Permission denied | `security/os_denied` | `failed to read file <path>: ... permission denied` |
+| Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
+| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
 ## Examples
 

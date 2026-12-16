@@ -27,15 +27,16 @@ All tools that accept file paths enforce the [workspace sandbox](../Protocol.md#
 
 ### Error Handling
 
-All tools return an [Error Response](../Protocol.md#26-error-response) on failure. Common errors:
+All tools return an [Error Response](../Protocol.md#26-error-response) on failure. Common error codes (each tool's full list is in its own `Error Cases` section):
 
-| Condition | Error message |
-|---|---|
-| Path outside workspace | `security error: path "..." is outside of workspace root "..."` |
-| File not found | `file not found: <path>` |
-| Path is a directory | `path is a directory: <path>` |
-| File is binary | `file appears to be binary and cannot be read as text` |
-| Parameter validation failed | `invalid parameter "<path>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
+| Condition | Error code | Error message |
+|---|---|---|
+| Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
+| File not found | `resource/not_found` | `file not found: <path>` |
+| Path is a directory | `resource/is_directory` | `path is a directory: <path>` |
+| File is binary | `resource/unsupported_format` | `file appears to be binary and cannot be read as text` |
+| OS-level permission denied | `security/os_denied` | `... permission denied` |
+| Parameter validation failed | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
 ### Schema Format
 

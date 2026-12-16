@@ -39,11 +39,12 @@ The process has been terminated by the time the response is returned.
 
 ## Error Cases
 
-| Condition | Error code |
-|---|---|
-| Unknown `process_id` | `resource/not_found` |
-| Process has already exited | Returns `{}` (no-op) |
-| Invalid parameters | `protocol/invalid_params` |
+| Condition | Error code | Error message |
+|---|---|---|
+| Unknown `process_id` | `resource/not_found` | `process "<id>" not found` |
+| `process_id` missing or empty | `protocol/invalid_params` | `missing required parameter "process_id"` / `process_id is required` |
+| Process has already exited | *(not an error — returns a result with `success: true`)* | `process already exited` |
+| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` |
 
 ## Examples
 

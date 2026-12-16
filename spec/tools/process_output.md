@@ -166,14 +166,14 @@ There is no alignment marker any more: the buffer layer never skips bytes, so a 
 
 ## Error Cases
 
-| Condition | Error code |
-|---|---|
-| Unknown `process_id` | `resource/not_found` |
-| `process_id` missing or empty | `protocol/invalid_params` |
-| `stdout_offset` / `stderr_offset` negative | `protocol/invalid_params` |
-| `tail_lines <= 0` | `protocol/invalid_params` |
-| `tail_lines` combined with `stdout_offset` / `stderr_offset` | `protocol/invalid_params` |
-| Wrong parameter type (e.g. `stdout_offset: "abc"`) | `protocol/invalid_params` |
+| Condition | Error code | Error message |
+|---|---|---|
+| Unknown `process_id` | `resource/not_found` | `process "<id>" not found` |
+| `process_id` missing or empty | `protocol/invalid_params` | `missing required parameter "process_id"` / `process_id is required` |
+| `stdout_offset` / `stderr_offset` negative | `protocol/invalid_params` | `invalid parameter "stdout_offset": must be >= 0 but found <N>; received <N>` |
+| `tail_lines <= 0` | `protocol/invalid_params` | `invalid parameter "tail_lines": must be >= 1 but found <N>; received <N>` |
+| `tail_lines` combined with `stdout_offset` / `stderr_offset` | `protocol/invalid_params` | `tail_lines is mutually exclusive with stdout_offset/stderr_offset` |
+| Wrong parameter type (e.g. `stdout_offset: "abc"`) | `protocol/invalid_params` | `invalid parameter "stdout_offset": expected integer or null, but got string; received "abc"` |
 
 ## Examples
 

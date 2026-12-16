@@ -58,12 +58,12 @@ The result is a JSON array of file paths **relative to the `path` argument** (`p
 
 ## Error Cases
 
-| Condition | Error message |
-|---|---|
-| Invalid glob syntax | `invalid glob pattern: ...` |
-| `path` does not exist | `path not found: /absolute/path` |
-| `path` outside workspace | `security error: path "..." is outside of workspace root "..."` |
-| Invalid parameters | `invalid params: <details>` |
+| Condition | Error code | Error message |
+|---|---|---|
+| Invalid glob syntax | `server/internal_error` | `invalid glob pattern: ...` |
+| `path` does not exist | `resource/not_found` | `path not found: /absolute/path` |
+| `path` outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
+| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
 ## Examples
 

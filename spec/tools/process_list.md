@@ -57,3 +57,11 @@ Lists all currently running background processes started by `execute_bash`.
   }
 }
 ```
+
+## Error Cases
+
+| Condition | Error code | Error message |
+|---|---|---|
+| Invalid parameters (e.g. an unknown field — `process_list` takes no parameters) | `protocol/invalid_params` | `unknown parameter "<name>"` |
+
+An empty process registry is not an error: the call returns a normal result with `"processes": []`.

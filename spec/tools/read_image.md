@@ -82,13 +82,15 @@ The max size is configurable via the `--max-image-size` server flag (bytes); `0`
 
 ## Error Cases
 
-| Condition | Error message |
-|---|---|
-| File not found | `file not found: <path>` |
-| Path is a directory | `path is a directory: <path>` |
-| Unsupported format | `unsupported image format: <path> (supported: png, jpeg, gif, webp, bmp)` |
-| File too large | `image file is too large (<N> bytes, max <M> bytes). Please compress the image and try again` |
-| Path outside workspace | `security error: path "..." is outside of workspace root "..."` |
+| Condition | Error code | Error message |
+|---|---|---|
+| File not found | `resource/not_found` | `file not found: <path>` |
+| Path is a directory | `resource/is_directory` | `path is a directory: <path>` |
+| Unsupported format | `resource/unsupported_format` | `unsupported image format: <path> (supported: png, jpeg, gif, webp, bmp)` |
+| File too large | `resource/too_large` | `image file is too large (<N> bytes, max <M> bytes). Please compress the image and try again` |
+| Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
+| Permission denied | `security/os_denied` | `error opening file: ... permission denied` |
+| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
 ## Examples
 

@@ -246,6 +246,31 @@ func TestDispatcher_NonResourceErrorsStayInternal(t *testing.T) {
 	}
 }
 
+// TestDispatcher_ProcessStopUnknownID 钉住 #588③：process_stop 的未知 process_id 与
+// process_output 同口径，返回 resource/not_found 错误响应（此前是 result{success:false}）；
+// 空 process_id 是参数错误 protocol/invalid_params。
+func TestDispatcher_ProcessStopUnknownID(t *testing.T) {
+	h := newErrorCodeHarness(t)
+
+	typ, code, msg := h.call(t, "process_stop", mustJSON(t, map[string]interface{}{"process_id": "proc-does-not-exist"}))
+	if typ != "error" || code != api.ErrNotFound {
+		t.Errorf("unknown process_id: type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrNotFound)
+	}
+	if !strings.Contains(msg, "not found") {
+		t.Errorf("unknown process_id: message = %q, want substring %q", msg, "not found")
+	}
+
+	typ, code, msg = h.call(t, "process_stop", mustJSON(t, map[string]interface{}{"process_id": ""}))
+	if typ != "error" || code != api.ErrInvalidParams {
+		t.Errorf("empty process_id: type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrInvalidParams)
+	}
+
+	typ, code, msg = h.call(t, "process_stop", mustJSON(t, map[string]interface{}{}))
+	if typ != "error" || code != api.ErrInvalidParams {
+		t.Errorf("missing process_id: type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrInvalidParams)
+	}
+}
+
 // TestDispatcher_HappyPathsUnaffected 是正向对照：改码不影响正常调用。
 func TestDispatcher_HappyPathsUnaffected(t *testing.T) {
 	dir := t.TempDir()

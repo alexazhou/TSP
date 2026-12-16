@@ -85,11 +85,12 @@ Use `list_dir` when you need to understand the structure of a directory or locat
 
 ## Error Cases
 
-| Condition | Error message |
-|---|---|
-| Directory does not exist | `directory not found: <path>` |
-| Path outside workspace | `security error: path "..." is outside of workspace root "..."` |
-| Permission denied | `error accessing directory: ...` |
+| Condition | Error code | Error message |
+|---|---|---|
+| Directory does not exist | `resource/not_found` | `directory not found: <path>` |
+| Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
+| Permission denied | `security/os_denied` | `error accessing directory: ...` |
+| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
 ## Examples
 

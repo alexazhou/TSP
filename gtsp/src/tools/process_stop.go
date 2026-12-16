@@ -40,13 +40,20 @@ func ProcessStopHandler(session api.Session, params json.RawMessage) (interface{
 		return nil, fmt.Errorf("invalid params: %v", err)
 	}
 
+	// 与 process_output 同口径：空的 process_id 是参数错误，未知 id 是资源不存在。
+	if p.ProcessID == "" {
+		return nil, &api.TSPError{
+			Code:    api.ErrInvalidParams,
+			Message: "process_id is required",
+		}
+	}
+
 	bp, ok := api.GlobalProcessRegistry.Get(p.ProcessID)
 	if !ok {
-		return ProcessStopResult{
-			ProcessID: p.ProcessID,
-			Success:   false,
-			Message:   fmt.Sprintf("process %q not found", p.ProcessID),
-		}, nil
+		return nil, &api.TSPError{
+			Code:    api.ErrNotFound,
+			Message: fmt.Sprintf("process %q not found", p.ProcessID),
+		}
 	}
 
 	if bp.IsDone() {

@@ -209,11 +209,13 @@ The buffer layer never drops or aligns bytes: it is a pure byte container (`[0, 
 
 An Error Response is returned (instead of a result) only for hard failures:
 
-| Condition | Error message |
-|---|---|
-| `command` is empty string (`""`) | `invalid params: command cannot be empty` |
-| Command cannot be launched (e.g., `bash` not found) | `command execution failed: ...` |
-| Invalid parameters | `invalid params: <details>` |
+| Condition | Error code | Error message |
+|---|---|---|
+| Command cannot be launched — shell not found (e.g., `bash` not in `PATH`) | `server/internal_error` | `failed to prepare shell: ...` |
+| Command cannot be launched — process start fails | `server/internal_error` | `failed to start command: ...` |
+| Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
+
+Note: an empty `command` (`""`) is **not** an error — the shell is invoked with an empty script and the call returns a normal result with `exit_code: 0`.
 
 ## Examples
 

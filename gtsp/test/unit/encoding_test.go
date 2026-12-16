@@ -713,17 +713,30 @@ func TestEncoding_BOMBigEndianAndLegitimateFFFD(t *testing.T) {
 
 func TestEncoding_WriteFileUTF16Expansion(t *testing.T) {
 	session := setupTestSession(t.TempDir())
-	path := filepath.Join(t.TempDir(), "utf16_big.txt")
 
-	// 60KB ASCII (<= 100KB input limit) expands to 120KB in UTF-16LE (> 100KB).
-	content := strings.Repeat("a", 60*1024)
-	wRes, err := callWriteFile(t, session, path, content, "utf-16le")
-	if err != nil {
-		t.Fatalf("write_file utf-16le expansion should succeed: %v", err)
-	}
-	if wRes.Written != 120*1024 {
-		t.Errorf("Written=%d, want %d", wRes.Written, 120*1024)
-	}
+	// #604 O-5：100 KB（102,400 字节）上限按「编码后落盘字节数」计（spec/tools/write_file.md）。
+	// utf-16le 对 ASCII 翻倍，所以 60 KB ASCII 输入 → 120 KB 落盘会被拒；
+	// 51,200 字符 = 102,400 字节仍可写。
+	t.Run("60KB ASCII expands to 120KB on disk → too_large", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "utf16_big.txt")
+		content := strings.Repeat("a", 60*1024)
+		_, err := callWriteFile(t, session, path, content, "utf-16le")
+		assertTSPErrorCode(t, err, api.ErrTooLarge)
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("oversized write must not create the file, stat err=%v", statErr)
+		}
+	})
+
+	t.Run("51,200 ASCII chars = 102,400 encoded bytes fits", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "utf16_max.txt")
+		wRes, err := callWriteFile(t, session, path, strings.Repeat("a", 51200), "utf-16le")
+		if err != nil {
+			t.Fatalf("write_file utf-16le at the 100 KB encoded boundary should succeed: %v", err)
+		}
+		if wRes.Written != 102400 {
+			t.Errorf("Written=%d, want %d", wRes.Written, 102400)
+		}
+	})
 }
 
 func TestEncoding_LineTruncationBoundaries(t *testing.T) {

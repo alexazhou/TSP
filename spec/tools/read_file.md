@@ -59,7 +59,7 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 | `content` | `string` | The file content for the requested line range. Each line is prefixed with its 1-based file line number in `%4d│` format (e.g. `"   12│code"`), so the model can reference specific lines. |
 | `total_lines` | `integer` | Total number of lines in the file. |
 | `start_line` | `integer` | Actual start line returned. |
-| `end_line` | `integer` | Actual last line returned. |
+| `end_line` | `integer` | Actual last line returned: the last line present in `content`. When the 500-line per-call cap or the full-read byte cap stops collection before EOF, `total_lines` still reports the whole file's line count while `end_line` is the last line actually returned (e.g. a 600-line file read in full returns lines 1–500 with `end_line: 500`, `total_lines: 600`). |
 | `truncated` | `boolean` | `true` when the file exceeded the full-read size limit (25 KB) or any returned line exceeded 2000 characters. Omitted when `false`. |
 | `encoding` | `string` | Normalized encoding name used to decode the file (e.g. `"utf-8"`, `"gbk"`). |
 
@@ -74,7 +74,7 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 | Max file size | 16 MB | Rejected with `resource/too_large` (use `grep_search` or shell tools) |
 | Full-read file size | 25 KB | Truncated to the first ~1 KB (rune-aligned), sets `truncated: true` |
 | Max line length | 2000 chars | Truncated to first 2000 Unicode characters, sets `truncated: true` |
-| Max lines per call | 500 lines | Silently capped (use `start_line`/`end_line` to page) |
+| Max lines per call | 500 lines | Silently capped (use `start_line`/`end_line` to page); `total_lines` reports the full line count and `end_line` the last line actually returned |
 | Encoding & binary files | Strict | UTF-8 path checks first 512 B for binary NUL/invalid bytes and validates full-file UTF-8; non-UTF-8 paths require lossless round-trip decoding |
 
 ## Error Cases

@@ -76,15 +76,18 @@ func WriteFileHandler(session api.Session, params json.RawMessage) (interface{},
 		return nil, typedErr(api.ErrIsDirectory, "path is a directory: %s", p.Path)
 	}
 
-	// 1. Safety check: file size
-	if len(p.Content) > maxWriteFileSize {
-		return nil, typedErr(api.ErrTooLarge, "content is too large (%d bytes). Maximum allowed is %d bytes. Consider splitting or using 'edit' for partial updates", len(p.Content), maxWriteFileSize)
-	}
-
-	// 2. Encode content strictly before creating directories or temp files
+	// 1. Encode content strictly before creating directories or temp files
 	encoded, err := encodeStrict(p.Content, enc)
 	if err != nil {
 		return nil, err
+	}
+
+	// 2. Safety check: file size, measured on the encoded bytes that would be written
+	// to disk (spec/tools/write_file.md) — not on the UTF-8 byte length of the input
+	// string. utf-16le/utf-16be double ASCII content (~51,200 chars max), while
+	// gbk/gb18030/latin1 usually shrink CJK/non-ASCII content.
+	if len(encoded) > maxWriteFileSize {
+		return nil, typedErr(api.ErrTooLarge, "content is too large (%d bytes after %s encoding). Maximum allowed is %d bytes. Consider splitting or using 'edit' for partial updates", len(encoded), enc.Name, maxWriteFileSize)
 	}
 
 	// 3. Ensure parent directory exists (recursive creation)

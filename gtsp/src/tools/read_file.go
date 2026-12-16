@@ -274,11 +274,15 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 		}
 	}
 
+	// end_line 是「实际写入 content 的末行」（spec: "Actual last line returned"）。
+	// 除 full-read 字节截断（fullTruncated）外，单次 500 行上限（maxLinesToReturn）
+	// 也会在 EOF 之前停止收集而 total_lines 继续计数 —— 若仍用 currentLine，
+	// 600 行文件全量读会报 end_line=600 但 content 只到第 500 行。
 	actualEnd := currentLine
 	if endLine > 0 && endLine < actualEnd {
 		actualEnd = endLine
 	}
-	if fullTruncated {
+	if fullTruncated || contentEndLine > 0 {
 		actualEnd = contentEndLine
 	}
 	if startLine > totalLines && totalLines > 0 {

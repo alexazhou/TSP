@@ -58,13 +58,13 @@ Use `write_file` to create a new file or replace a file's content in its entiret
 
 | Limit | Value | Behavior on Exceed |
 |---|---|---|
-| Maximum content size | 100 KB | Error: split the content or use multiple writes |
+| Maximum written file size | 100 KB (102,400 bytes), measured on the **encoded bytes written to disk** (`written`), i.e. after applying `encoding` | Error `resource/too_large`; split the content or use multiple writes. For `utf-8` this is the UTF-8 byte length of `content`; for `utf-16le` / `utf-16be` ASCII content doubles on disk (≤ 51,200 chars fits); for `gbk` / `gb18030` / `latin1`, non-ASCII content usually shrinks, so `content` may exceed 100 KB as a UTF-8 string as long as the encoded bytes fit. |
 
 ## Error Cases
 
 | Condition | Error code | Error message |
 |---|---|---|
-| Content exceeds 100 KB | `resource/too_large` | `content is too large (<N> bytes). Maximum allowed is 102400 bytes...` |
+| Encoded content exceeds 100 KB (102,400 bytes after `encoding`) | `resource/too_large` | `content is too large (<N> bytes after <encoding> encoding). Maximum allowed is 102400 bytes...` |
 | Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
 | Target path is an existing directory | `resource/is_directory` | `path is a directory: <path>` |
 | Cannot create parent directory (a path component is a file) | `resource/not_found` | `failed to create directory <dir>: ... not a directory` |

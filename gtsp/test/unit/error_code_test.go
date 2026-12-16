@@ -105,6 +105,14 @@ func TestDispatcher_ResourceErrorsCarrySpecCodes(t *testing.T) {
 
 	h := newErrorCodeHarness(t)
 
+	// list_dir 路径是文件时两边 code 都是 resource/not_found，message 随 OS 错误语义不同：
+	// POSIX: os.ReadDir(文件) 是 ENOTDIR → classifiedErr → "error accessing directory: ... not a directory"；
+	// Windows: 该错误被 os.IsNotExist 命中 → "directory not found: <path>"。
+	listDirFilePathMsg := "error accessing directory"
+	if runtime.GOOS == "windows" {
+		listDirFilePathMsg = "directory not found"
+	}
+
 	cases := []struct {
 		name     string
 		tool     string
@@ -113,7 +121,7 @@ func TestDispatcher_ResourceErrorsCarrySpecCodes(t *testing.T) {
 		wantMsg  string
 	}{
 		{"list_dir nonexistent dir", "list_dir", mustJSON(t, map[string]interface{}{"dir_path": missing}), api.ErrNotFound, "directory not found"},
-		{"list_dir path is a file", "list_dir", mustJSON(t, map[string]interface{}{"dir_path": textFile}), api.ErrNotFound, "error accessing directory"},
+		{"list_dir path is a file", "list_dir", mustJSON(t, map[string]interface{}{"dir_path": textFile}), api.ErrNotFound, listDirFilePathMsg},
 		{"read_file nonexistent", "read_file", mustJSON(t, map[string]interface{}{"file_path": missing}), api.ErrNotFound, "file not found"},
 		{"read_file path is a directory", "read_file", mustJSON(t, map[string]interface{}{"file_path": subDir}), api.ErrIsDirectory, "path is a directory"},
 		{"read_file binary content", "read_file", mustJSON(t, map[string]interface{}{"file_path": binFile}), api.ErrUnsupportedFormat, "binary"},

@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestSandbox_PathRulesAndPermissions(t *testing.T) {
@@ -194,6 +197,60 @@ func TestMultiSession_WebSocketAndLogging(t *testing.T) {
 		}
 		if !sawAOnly || !sawBOnly {
 			t.Errorf("expected separate logs for session A and B (sawA=%v, sawB=%v)", sawAOnly, sawBOnly)
+		}
+	})
+
+	// M4 (#669): sessions established concurrently (same millisecond) must still
+	// get distinct session IDs. The session ID names the session log file and is
+	// the key KillSession uses to scope a disconnect; with a bare millisecond
+	// timestamp two parallel connections shared one ID, so their logs shared a
+	// file and closing one killed the other's background process.
+	t.Run("M4_parallel_sessions_get_distinct_session_ids", func(t *testing.T) {
+		workdir := t.TempDir()
+		srv := startGTSPWS(t, withWorkdir(workdir))
+
+		// gtsp creates one initial session at startup; snapshot the pre-existing
+		// session log files so only the files added by our connections are counted.
+		baseEntries, _ := filepath.Glob(filepath.Join(srv.logDir, "gt-agent-*.log"))
+		base := len(baseEntries)
+
+		const n = 6
+		conns := make([]*websocket.Conn, n)
+		errs := make([]error, n)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				conns[i], _, errs[i] = websocket.DefaultDialer.Dial(srv.wsURL, nil)
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		for i, c := range conns {
+			if errs[i] != nil {
+				t.Fatalf("ws dial %d: %v", i, errs[i])
+			}
+			conn := c
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+
+		// One session log file per connection; fewer than n means some sessions
+		// shared a session ID.
+		deadline := time.Now().Add(3 * time.Second)
+		var entries []string
+		for {
+			entries, _ = filepath.Glob(filepath.Join(srv.logDir, "gt-agent-*.log"))
+			if len(entries) >= base+n || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if len(entries) != base+n {
+			t.Fatalf("parallel sessions did not get distinct session IDs: %d new session log files for %d connections (base=%d, files=%v)",
+				len(entries)-base, n, base, entries)
 		}
 	})
 }

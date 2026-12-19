@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -147,9 +148,31 @@ func (sl *SessionLogger) GetSessionID() string {
 	return sl.sessionID
 }
 
-// GenerateSessionID generates a unique session ID based on timestamp
+// lastSessionIDMillis is the millisecond timestamp of the last session ID
+// handed out. It makes GenerateSessionID strictly increasing even when
+// several sessions are created within the same millisecond.
+var lastSessionIDMillis atomic.Int64
+
+// GenerateSessionID generates a unique session ID based on timestamp.
+//
+// The ID is not just a label: it names the per-session log file and is the key
+// GlobalProcessRegistry.KillSession uses to scope a disconnect. Two sessions
+// created in the same millisecond must therefore never share an ID — a bare
+// time.Now() timestamp collides on fast back-to-back/parallel WebSocket
+// connects, which both mixes their log files and makes one session's
+// disconnect kill the other session's background processes (#669). A repeated
+// or stale millisecond is bumped by 1ms instead.
 func GenerateSessionID() string {
-	return time.Now().Format("20060102-150405.999")
+	for {
+		last := lastSessionIDMillis.Load()
+		ms := time.Now().UnixMilli()
+		if ms <= last {
+			ms = last + 1
+		}
+		if lastSessionIDMillis.CompareAndSwap(last, ms) {
+			return time.UnixMilli(ms).Format("20060102-150405.999")
+		}
+	}
 }
 
 // Global log writer that can be used elsewhere if needed

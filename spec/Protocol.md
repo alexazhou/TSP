@@ -154,7 +154,9 @@ Sent by the server after successfully executing a request.
 |---|---|---|
 | `id` | string | Echoes the `id` from the originating Request. |
 | `type` | `"result"` | Always `"result"` for a successful response. |
-| `result` | object | The tool's output. Structure depends on the tool. |
+| `result` | object | The tool's output. Structure depends on the tool. May include the reserved `__extend` object (see below). |
+
+**Reserved extension field (`result.__extend`):** Tool results may include an optional `__extend` object to carry out-of-band metadata intended for host/UI rendering (such as a unified `diff` from `edit`). LLM-facing client adapters SHOULD strip `__extend` before forwarding `result` to the model so it does not consume model context.
 
 ```json
 {"id":"req-1","type":"result","result":{"content":"package main\n...","total_lines":171}}

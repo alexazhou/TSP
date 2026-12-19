@@ -45,10 +45,11 @@ class TspOpenAIAdapter(LLMAdapter):
         """将工具执行结果转换为 OpenAI tool messages。"""
         messages = []
         for r in results:
+            cleaned = self.strip_extend(r.output)
             # OpenAI API 要求 content 为字符串
-            if isinstance(r.output, str):
-                content = r.output
+            if isinstance(cleaned, str):
+                content = cleaned
             else:
-                content = json.dumps(r.output, ensure_ascii=False)
+                content = json.dumps(cleaned, ensure_ascii=False)
             messages.append({"role": "tool", "tool_call_id": r.call_id, "content": content})
         return messages

@@ -77,10 +77,37 @@ jobs:
           python-version: '3.11'
 
       - name: Install test dependencies
-        run: pip install pytest pytest-asyncio
+        run: pip install pytest pytest-asyncio pytest-cov
 
       - name: Run pytspclient tests
         working-directory: client/pytspclient
         env:
           GTSP_PATH: ../../gtsp/dist/gtsp-linux-amd64
-        run: python -m pytest tests/ -v
+        run: |
+          set -o pipefail
+          python -m pytest tests/ -v --cov=pytspclient --cov-report=term-missing --cov-report=html:coverage_html --cov-report=xml:coverage.xml | tee coverage.txt
+
+      - name: Coverage Summary
+        if: always()
+        working-directory: client/pytspclient
+        run: |
+          if [ -f coverage.txt ]; then
+            {
+              echo "### pytspclient Coverage"
+              echo ""
+              echo "\`\`\`"
+              grep -A 30 "Name.*Stmts.*Miss.*Cover" coverage.txt || tail -n 20 coverage.txt
+              echo "\`\`\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytspclient-coverage
+          path: |
+            client/pytspclient/coverage.xml
+            client/pytspclient/coverage.txt
+            client/pytspclient/coverage_html/
+          if-no-files-found: ignore

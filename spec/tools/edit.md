@@ -43,7 +43,10 @@ The replacement is **exact** — `old_string` must match the file content charac
     "result": {
         "file_path": "src/main.go",
         "status": "success",
-        "message": "Successfully replaced 1 occurrence(s)"
+        "message": "Successfully replaced 1 occurrence(s)",
+        "__extend": {
+            "diff": "--- a/src/main.go\n+++ b/src/main.go\n@@ -1,3 +1,3 @@\n package main\n-const Version = \"v0.1.0\"\n+const Version = \"v0.2.0\"\n"
+        }
     }
 }
 ```
@@ -55,6 +58,9 @@ The replacement is **exact** — `old_string` must match the file content charac
 | `file_path` | `string` | The input path as provided. |
 | `status` | `string` | Always `"success"` on a successful edit. |
 | `message` | `string` | Human-readable summary, e.g. `"Successfully replaced 2 occurrence(s)"`. |
+| `__extend` | `object` \| `null` | Optional protocol extension payload for host/UI rendering (stripped by LLM-facing client adapters). |
+| `__extend.diff` | `string` | Standard unified diff (3 context lines) between the file content before and after the edit. Truncated if it exceeds 64 KB. |
+| `__extend.diff_truncated` | `boolean` | Present and `true` when `diff` was truncated due to the 64 KB size limit. |
 
 ## Implementation Details
 

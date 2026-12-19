@@ -19,11 +19,18 @@ type EditParams struct {
 	Encoding      string `json:"encoding,omitempty"` // default utf-8
 }
 
+// EditExtend carries host/UI-only metadata excluded from LLM context.
+type EditExtend struct {
+	Diff          string `json:"diff,omitempty"`
+	DiffTruncated bool   `json:"diff_truncated,omitempty"`
+}
+
 // EditResult defines output for edit
 type EditResult struct {
-	FilePath string `json:"file_path"`
-	Status   string `json:"status"`
-	Message  string `json:"message"`
+	FilePath string      `json:"file_path"`
+	Status   string      `json:"status"`
+	Message  string      `json:"message"`
+	Extend   *EditExtend `json:"__extend,omitempty"`
 }
 
 var EditSchema = api.ToolDefinition{
@@ -163,9 +170,19 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 		return nil, classifiedErr(err, "failed to commit edits: %v", err)
 	}
 
+	diffText, diffTruncated := buildUnifiedDiff(p.FilePath, fileContent, newContent)
+	var extend *EditExtend
+	if diffText != "" {
+		extend = &EditExtend{
+			Diff:          diffText,
+			DiffTruncated: diffTruncated,
+		}
+	}
+
 	return EditResult{
 		FilePath: p.FilePath,
 		Status:   "success",
 		Message:  fmt.Sprintf("Successfully replaced %d occurrence(s)", count),
+		Extend:   extend,
 	}, nil
 }

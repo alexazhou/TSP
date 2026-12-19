@@ -154,7 +154,9 @@ Authorization: Bearer <token>
 |---|---|---|
 | `id` | string | 回显原始请求的 `id`。 |
 | `type` | `"result"` | 成功响应总是 `"result"`。 |
-| `result` | object | 工具输出。结构取决于工具。 |
+| `result` | object | 工具输出。结构取决于工具，可包含保留的 `__extend` 对象（见下文）。 |
+
+**保留扩展字段（`result.__extend`）：** 工具结果可包含可选的 `__extend` 对象，用于携带面向宿主程序或 UI 渲染的扩展元数据（例如 `edit` 返回的 unified `diff`）。面向 LLM 的客户端适配器在将 `result` 转发给模型前应当剥离 `__extend`，避免占用模型上下文。
 
 ```json
 {"id":"req-1","type":"result","result":{"content":"package main\n...","total_lines":171}}

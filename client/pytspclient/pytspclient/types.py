@@ -172,3 +172,11 @@ class ToolResult:
     call_id: str  # 对应 ToolCall.id
     name: str     # 工具名（Anthropic 不需要，但保留备用）
     output: Union[Dict[str, Any], List[Any], str]  # 原始结果
+
+    @property
+    def extend(self) -> Optional[Dict[str, Any]]:
+        """返回供宿主程序/UI 消费的 __extend 扩展字段（若存在）。"""
+        if isinstance(self.output, dict):
+            ext = self.output.get("__extend")
+            return ext if isinstance(ext, dict) else None
+        return None

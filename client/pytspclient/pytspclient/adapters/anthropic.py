@@ -37,7 +37,11 @@ class TspAnthropicAdapter(LLMAdapter):
         return {
             "role": "user",
             "content": [
-                {"type": "tool_result", "tool_use_id": r.call_id, "content": r.output}
+                {
+                    "type": "tool_result",
+                    "tool_use_id": r.call_id,
+                    "content": self.strip_extend(r.output),
+                }
                 for r in results
             ],
         }

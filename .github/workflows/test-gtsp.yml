@@ -49,10 +49,40 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-        run: go test ./test/... ./src/... -v -timeout 120s
+        run: go test ./test/... ./src/... -v -timeout 120s -coverpkg=./src/... -coverprofile=coverage.out
+
+      - name: Coverage Summary & Report
+        if: always()
+        working-directory: gtsp
+        shell: bash
+        run: |
+          if [ -f coverage.out ]; then
+            go tool cover -func=coverage.out > coverage.txt
+            go tool cover -html=coverage.out -o coverage.html
+            TOTAL=$(tail -n 1 coverage.txt)
+            echo "$TOTAL"
+            {
+              echo "### Go Coverage (${{ matrix.goos }}-${{ matrix.goarch }})"
+              echo ""
+              echo "\`\`\`"
+              tail -n 20 coverage.txt
+              echo "\`\`\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gtsp-coverage-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            gtsp/coverage.out
+            gtsp/coverage.txt
+            gtsp/coverage.html
+          if-no-files-found: ignore
 
       - name: Clean up
         if: always()
         working-directory: gtsp
-        run: rm -f gtsp-test.exe
+        run: rm -f gtsp-test.exe coverage.out coverage.txt coverage.html
         shell: bash

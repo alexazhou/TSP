@@ -33,6 +33,13 @@ class LLMAdapter(ABC):
         """将工具执行结果转换为该 LLM 格式的 messages。"""
         ...
 
+    @staticmethod
+    def strip_extend(output: Any) -> Any:
+        """Return a shallow copy of output without __extend so it is not sent to the LLM."""
+        if isinstance(output, dict) and "__extend" in output:
+            return {k: v for k, v in output.items() if k != "__extend"}
+        return output
+
     # 具体方法：parse + 执行，子类无需重写
     async def execute_tool_calls(self, response: Any) -> List[ToolResult]:
         """解析工具调用并执行，返回结果列表。"""

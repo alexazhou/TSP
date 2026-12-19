@@ -95,6 +95,12 @@ func ListDirHandler(session api.Session, params json.RawMessage) (interface{}, e
 		return nil, fmt.Errorf("invalid params: %v", err)
 	}
 
+	for _, pat := range p.IgnorePatterns {
+		if err := validateGlobPattern("ignore_patterns", pat); err != nil {
+			return nil, err
+		}
+	}
+
 	// Validate path against sandbox
 	absPath, vErr := api.ValidatePath(p.Path)
 	if vErr != nil {
@@ -176,7 +182,7 @@ func walkDir(root, current string, currentDepth, maxDepth, limit int, ignorePatt
 		// Check custom ignore_patterns
 		ignored := false
 		for _, pat := range ignorePatterns {
-			if matched, _ := filepath.Match(pat, entry.Name()); matched {
+			if matchGlobPattern(pat, entry.Name(), relPath) {
 				ignored = true
 				break
 			}

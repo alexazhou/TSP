@@ -14,8 +14,8 @@
 ## 3. 参数定义 (JSON)
 *   **`pattern`** (string, 必填): 搜索关键词或正则表达式。
 *   **`path`** (`string | null`, 可选): 指定搜索的子目录，默认为工作区根目录（`.`）。返回的匹配路径相对于该目录。
-*   **`include_pattern`** (`string | null`, 可选): Glob 过滤，仅搜索匹配的文件（如 `*.go`）。
-*   **`exclude_pattern`** (`string | null`, 可选): 排除匹配的文件或路径。
+*   **`include_pattern`** (`string | null`, 可选): Glob 过滤，仅搜索匹配的文件（如 `*.go`、`*.{ts,tsx}`、`src/**/*.ts`）。支持大括号 `{a,b}` 与 `**`；不含 `/` 的模式按文件名匹配，含 `/` 的模式按相对 `path` 的路径匹配。
+*   **`exclude_pattern`** (`string | null`, 可选): Glob 排除匹配的文件或路径（如 `*_test.go`、`*.{min.js,map}`、`dist/**`）。支持大括号 `{a,b}` 与 `**`；不含 `/` 的模式按文件名匹配，含 `/` 的模式按相对 `path` 的路径匹配。
 *   **`fixed_strings`** (`boolean | null`, 可选): 为 `true` 时，将 `pattern` 视为字面量字符串；为 `false` 时视为正则。默认 `false`。
 *   **`case_sensitive`** (`boolean | null`, 可选): 是否区分大小写，默认 `false`。
 *   **`context`** (`integer | null`, 可选): 返回匹配行周围的上下文行数。

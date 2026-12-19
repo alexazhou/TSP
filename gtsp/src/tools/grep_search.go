@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
+	"github.com/bmatcuk/doublestar/v4"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,11 +58,11 @@ var GrepSearchSchema = api.ToolDefinition{
 			},
 			"include_pattern": map[string]interface{}{
 				"type":        []interface{}{"string", "null"},
-				"description": "Optional: Glob pattern to filter files (e.g., '*.go').",
+				"description": "Optional: Glob pattern to filter files (e.g., '*.go', '*.{ts,tsx}', 'src/**/*.ts'). Patterns without '/' match the filename; patterns with '/' match the path relative to 'path'.",
 			},
 			"exclude_pattern": map[string]interface{}{
 				"type":        []interface{}{"string", "null"},
-				"description": "Optional: Glob pattern to exclude files or paths.",
+				"description": "Optional: Glob pattern to exclude files or paths (e.g., '*_test.go', '*.{min.js,map}', 'dist/**'). Patterns without '/' match the filename; patterns with '/' match the path relative to 'path'.",
 			},
 			"fixed_strings": map[string]interface{}{
 				"type":        []interface{}{"boolean", "null"},
@@ -114,6 +115,13 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 	var p GrepSearchParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %v", err)
+	}
+
+	if err := validateGlobPattern("include_pattern", p.IncludePattern); err != nil {
+		return nil, err
+	}
+	if err := validateGlobPattern("exclude_pattern", p.ExcludePattern); err != nil {
+		return nil, err
 	}
 
 	totalMax := p.TotalMaxMatches
@@ -174,14 +182,20 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 			return nil
 		}
 
-		// Basic file filtering
+		relPath, relErr := filepath.Rel(searchDir, path)
+		matchRelPath := relPath
+		if relErr != nil {
+			matchRelPath = path
+		}
+
+		// File filtering: patterns without '/' match filename; patterns with '/' match relative path.
 		if p.IncludePattern != "" {
-			if matched, _ := filepath.Match(p.IncludePattern, info.Name()); !matched {
+			if !matchGlobPattern(p.IncludePattern, info.Name(), matchRelPath) {
 				return nil
 			}
 		}
 		if p.ExcludePattern != "" {
-			if matched, _ := filepath.Match(p.ExcludePattern, info.Name()); matched {
+			if matchGlobPattern(p.ExcludePattern, info.Name(), matchRelPath) {
 				return nil
 			}
 		}
@@ -197,8 +211,8 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 			// 绝对路径（`filepath.Walk` 的 `path`），这里只换展示形式。
 			// `Rel` 失败（跨盘符等）时退回绝对路径，不丢结果。
 			displayPath := path
-			if rel, relErr := filepath.Rel(searchDir, path); relErr == nil {
-				displayPath = rel
+			if relErr == nil {
+				displayPath = relPath
 			}
 			for _, m := range matches {
 				m.FilePath = displayPath
@@ -217,6 +231,34 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 	return result, err
 }
 
+// validateGlobPattern checks that pattern is valid doublestar syntax (normalized to '/').
+func validateGlobPattern(paramName, pattern string) error {
+	if pattern == "" {
+		return nil
+	}
+	if !doublestar.ValidatePattern(filepath.ToSlash(pattern)) {
+		return typedErr(api.ErrInvalidParams, "invalid parameter %q: invalid glob pattern %q", paramName, pattern)
+	}
+	return nil
+}
+
+// matchGlobPattern matches pattern against name when pattern has no directory
+// separator, or against relPath when pattern contains a directory separator.
+func matchGlobPattern(pattern, name, relPath string) bool {
+	normPattern := filepath.ToSlash(pattern)
+	target := name
+	if strings.Contains(normPattern, "/") {
+		target = filepath.ToSlash(relPath)
+	}
+	matched, _ := doublestar.Match(normPattern, target)
+	return matched
+}
+
+type pendingContext struct {
+	matchIdx  int
+	remaining int
+}
+
 func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, limit int) ([]MatchInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -224,7 +266,14 @@ func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, limit int)
 	}
 	defer f.Close()
 
+	ctxLines := p.Context
+	if ctxLines < 0 {
+		ctxLines = 0
+	}
+
 	var matches []MatchInfo
+	var prevLines []string
+	var pending []pendingContext
 	scanner := bufio.NewScanner(f)
 	lineNum := 0
 	fileMatches := 0
@@ -232,28 +281,65 @@ func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, limit int)
 	for scanner.Scan() {
 		lineNum++
 		content := scanner.Text()
-		matched := false
 
-		if p.FixedStrings {
-			if p.CaseSensitive {
-				matched = strings.Contains(content, p.Pattern)
-			} else {
-				matched = strings.Contains(strings.ToLower(content), strings.ToLower(p.Pattern))
+		if len(pending) > 0 {
+			nextPending := pending[:0]
+			for _, pc := range pending {
+				matches[pc.matchIdx].Context = append(matches[pc.matchIdx].Context, content)
+				pc.remaining--
+				if pc.remaining > 0 {
+					nextPending = append(nextPending, pc)
+				}
 			}
-		} else {
-			matched = re.MatchString(content)
+			pending = nextPending
 		}
 
-		if matched {
-			matches = append(matches, MatchInfo{
-				FilePath:   path,
-				LineNumber: lineNum,
-				Content:    content,
-			})
-			fileMatches++
-			if fileMatches >= limit {
-				break
+		if fileMatches < limit {
+			matched := false
+			if p.FixedStrings {
+				if p.CaseSensitive {
+					matched = strings.Contains(content, p.Pattern)
+				} else {
+					matched = strings.Contains(strings.ToLower(content), strings.ToLower(p.Pattern))
+				}
+			} else {
+				matched = re.MatchString(content)
 			}
+
+			if matched {
+				m := MatchInfo{
+					FilePath:   path,
+					LineNumber: lineNum,
+					Content:    content,
+				}
+				if ctxLines > 0 {
+					ctx := make([]string, 0, len(prevLines)+1+ctxLines)
+					ctx = append(ctx, prevLines...)
+					ctx = append(ctx, content)
+					m.Context = ctx
+				}
+				matches = append(matches, m)
+				if ctxLines > 0 {
+					pending = append(pending, pendingContext{
+						matchIdx:  len(matches) - 1,
+						remaining: ctxLines,
+					})
+				}
+				fileMatches++
+			}
+		}
+
+		if ctxLines > 0 && fileMatches < limit {
+			if len(prevLines) == ctxLines {
+				copy(prevLines, prevLines[1:])
+				prevLines[ctxLines-1] = content
+			} else {
+				prevLines = append(prevLines, content)
+			}
+		}
+
+		if fileMatches >= limit && len(pending) == 0 {
+			break
 		}
 	}
 

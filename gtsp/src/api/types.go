@@ -2,7 +2,7 @@ package api
 
 import "encoding/json"
 
-const Version = "v0.8.0-beta.1"
+const Version = "v0.8.0-beta.2"
 
 // ErrorCode defines typed error codes per TSP v0.3 spec
 type ErrorCode = string

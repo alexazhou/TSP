@@ -134,7 +134,7 @@ func truncateLineRunes(line []byte, maxRunes int) ([]byte, bool) {
 func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ReadFileParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	// 1. Resolve encoding
@@ -286,7 +286,7 @@ func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, 
 		actualEnd = contentEndLine
 	}
 	if startLine > totalLines && totalLines > 0 {
-		return nil, fmt.Errorf("start_line (%d) is beyond total lines (%d)", startLine, totalLines)
+		return nil, typedErr(api.ErrInvalidParams, "start_line (%d) is beyond total lines (%d)", startLine, totalLines)
 	}
 
 	if fullTruncated {

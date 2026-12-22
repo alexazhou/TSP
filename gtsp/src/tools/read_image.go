@@ -118,10 +118,10 @@ func decodeImageDimensions(r io.Reader, format string) (int, int) {
 func ReadImageHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ReadImageParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 	if p.FilePath == "" {
-		return nil, fmt.Errorf("missing required parameter: \"file_path\"")
+		return nil, typedErr(api.ErrInvalidParams, "missing required parameter: \"file_path\"")
 	}
 
 	// Validate path against sandbox; resolve to absolute path.

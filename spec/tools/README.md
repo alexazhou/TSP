@@ -38,6 +38,8 @@ All tools return an [Error Response](../Protocol.md#26-error-response) on failur
 | OS-level permission denied | `security/os_denied` | `... permission denied` |
 | Parameter validation failed | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |
 
+`server/internal_error` is reserved for **unexpected** server-side failures (e.g. an OS I/O error that cannot be classified, or failure to launch the shell). Failures caused by the request's parameter values or the current state of the target file — such as `edit` not finding `old_string`, an invalid regex/glob pattern, or a `start_line` beyond EOF — are expected tool failures and use `protocol/invalid_params` (or the matching `resource/*` / `security/*` code) instead.
+
 ### Schema Format
 
 The `input_schema` of each tool follows [JSON Schema draft 2020-12](https://json-schema.org/specification.html). The schema can be retrieved via:

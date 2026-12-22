@@ -2,7 +2,6 @@ package tools
 
 import (
 	"encoding/json"
-	"fmt"
 	"gTSP/src/api"
 	"os"
 	"path/filepath"
@@ -92,7 +91,7 @@ var ListDirSchema = api.ToolDefinition{
 func ListDirHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ListDirParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	for _, pat := range p.IgnorePatterns {

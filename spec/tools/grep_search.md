@@ -99,7 +99,7 @@ When `truncated` is `true`, increase these limits or narrow the search with `dir
 
 | Condition | Error code | Error message |
 |---|---|---|
-| Invalid regex | `server/internal_error` | `invalid regex: <details>` |
+| Invalid regex | `protocol/invalid_params` | `invalid regex: <details>` |
 | `path` does not exist | `resource/not_found` | `path not found: /absolute/path` |
 | `path` outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
 | Invalid parameters | `protocol/invalid_params` | `invalid parameter "<name>": <details>` (or `missing required parameter "<name>"` / `unknown parameter "<name>"`) |

@@ -72,9 +72,9 @@ The replacement is **exact** — `old_string` must match the file content charac
 
 | Condition | Error code | Error message |
 |---|---|---|
-| `old_string` not found | `server/internal_error` | `could not find old_string in file. Ensure exact match including whitespace (if the file uses CRLF line endings, include \r\n in old_string)` |
-| `old_string` found multiple times (and `allow_multiple` is false) | `server/internal_error` | `found <N> occurrences of old_string. Please provide more context or set 'allow_multiple' to true` |
-| `old_string` equals `new_string` | `server/internal_error` | `no changes to apply: old_string and new_string are identical` |
+| `old_string` not found | `protocol/invalid_params` | `could not find old_string in file. Ensure exact match including whitespace (if the file uses CRLF line endings, include \r\n in old_string)` |
+| `old_string` found multiple times (and `allow_multiple` is false) | `protocol/invalid_params` | `found <N> occurrences of old_string. Please provide more context or set 'allow_multiple' to true` |
+| `old_string` equals `new_string` | `protocol/invalid_params` | `no changes to apply: old_string and new_string are identical` |
 | File not found | `resource/not_found` | `failed to read file <path>: ...` |
 | Path is a directory | `resource/is_directory` | `failed to read file <path>: is a directory` |
 | File exceeds 16 MB | `resource/too_large` | `file is too large (<N> bytes, max 16777216 bytes); use shell tools for large files` |

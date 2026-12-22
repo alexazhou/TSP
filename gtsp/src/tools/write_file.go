@@ -2,7 +2,6 @@ package tools
 
 import (
 	"encoding/json"
-	"fmt"
 	"gTSP/src/api"
 	"os"
 	"path/filepath"
@@ -52,7 +51,7 @@ const maxWriteFileSize = 100 * 1024 // 100KB limit for safety
 func WriteFileHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p WriteFileParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	enc, err := resolveEncoding(p.Encoding)

@@ -69,6 +69,9 @@ func TestFiles_RoundtripAndExploration(t *testing.T) {
 		if typ, _ := errResp["type"].(string); typ != "error" {
 			t.Errorf("expected error when old_string missing, got %v", errResp)
 		}
+		if code, _ := errResp["code"].(string); code != "protocol/invalid_params" {
+			t.Errorf("old_string missing: code=%q, want %q", code, "protocol/invalid_params")
+		}
 	})
 
 	t.Run("F3_read_file_boundaries", func(t *testing.T) {
@@ -89,6 +92,9 @@ func TestFiles_RoundtripAndExploration(t *testing.T) {
 		}
 		if typ, _ := resp2["type"].(string); typ != "error" {
 			t.Errorf("expected error for out-of-range start_line, got %v", resp2)
+		}
+		if code, _ := resp2["code"].(string); code != "protocol/invalid_params" {
+			t.Errorf("out-of-range start_line: code=%q, want %q", code, "protocol/invalid_params")
 		}
 	})
 

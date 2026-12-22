@@ -3,7 +3,6 @@ package tools
 import (
 	"bufio"
 	"encoding/json"
-	"fmt"
 	"gTSP/src/api"
 	"github.com/bmatcuk/doublestar/v4"
 	"os"
@@ -114,7 +113,7 @@ var defaultSkipExts = map[string]bool{
 func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p GrepSearchParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	if err := validateGlobPattern("include_pattern", p.IncludePattern); err != nil {
@@ -162,7 +161,7 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 		}
 		re, err = regexp.Compile(pattern)
 		if err != nil {
-			return nil, fmt.Errorf("invalid regex: %v", err)
+			return nil, typedErr(api.ErrInvalidParams, "invalid regex: %v", err)
 		}
 	}
 

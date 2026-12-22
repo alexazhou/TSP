@@ -6,7 +6,10 @@ package unit_test
 // 本文件把判据钉在 **dispatcher 返回给客户端的 code** 上（真实 tools.RegisterAll +
 // 真实 schema，不是直接调 handler），覆盖两类：
 //  1. 路径不存在 / 期望文件却是目录 / 无权限 / 文件过大 / 格式不支持 → spec 对应错误码；
-//  2. 非资源类错误（如 edit 找不到 old_string）仍留在 server/internal_error
+//  2. #689：由调用方参数 / 目标文件现状决定的可预期失败（edit 找不到 old_string、
+//     多处匹配、前后相同；glob 非法语法；grep_search 非法正则；read_file start_line
+//     越过 EOF）→ protocol/invalid_params；
+//  3. 真正的服务端异常（handler 返回普通 error）仍兜 server/internal_error
 //     —— 不搞「一律改码」凑数。
 
 import (
@@ -222,12 +225,13 @@ func TestDispatcher_OSDeniedCarriesSecurityCode(t *testing.T) {
 	}
 }
 
-// TestDispatcher_NonResourceErrorsStayInternal 是反向对照：不属资源/安全类的失败
-// 必须仍归 server/internal_error —— 防止「一律改码」。
-func TestDispatcher_NonResourceErrorsStayInternal(t *testing.T) {
+// TestDispatcher_ExpectedStateErrorsCarryInvalidParams 钉住 #689：由调用方参数或目标
+// 文件现状决定的可预期失败，必须返回 protocol/invalid_params，绝不落到
+// server/internal_error —— 后者只留给真正的服务端异常。
+func TestDispatcher_ExpectedStateErrorsCarryInvalidParams(t *testing.T) {
 	dir := t.TempDir()
 	textFile := filepath.Join(dir, "note.txt")
-	if err := os.WriteFile(textFile, []byte("only this line\n"), 0644); err != nil {
+	if err := os.WriteFile(textFile, []byte("alpha\nalpha\nbeta\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -237,20 +241,44 @@ func TestDispatcher_NonResourceErrorsStayInternal(t *testing.T) {
 		name string
 		tool string
 		in   string
+		want string
 	}{
-		{"edit old_string mismatch", "edit", mustJSON(t, map[string]interface{}{"file_path": textFile, "old_string": "NOT_PRESENT", "new_string": "X"})},
-		{"read_file start_line beyond EOF", "read_file", mustJSON(t, map[string]interface{}{"file_path": textFile, "start_line": 99})},
+		{"edit old_string mismatch", "edit", mustJSON(t, map[string]interface{}{"file_path": textFile, "old_string": "NOT_PRESENT", "new_string": "X"}), "could not find old_string"},
+		{"edit old_string ambiguous", "edit", mustJSON(t, map[string]interface{}{"file_path": textFile, "old_string": "alpha", "new_string": "X"}), "occurrences of old_string"},
+		{"edit old_string equals new_string", "edit", mustJSON(t, map[string]interface{}{"file_path": textFile, "old_string": "beta", "new_string": "beta"}), "identical"},
+		{"grep_search invalid regex", "grep_search", mustJSON(t, map[string]interface{}{"pattern": "([", "path": dir}), "invalid regex"},
+		{"glob invalid glob pattern", "glob", mustJSON(t, map[string]interface{}{"pattern": "[", "path": dir}), "invalid glob pattern"},
+		{"read_file start_line beyond EOF", "read_file", mustJSON(t, map[string]interface{}{"file_path": textFile, "start_line": 99}), "beyond total lines"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			typ, code, msg := h.call(t, tc.tool, tc.in)
-			if typ != "error" {
-				t.Fatalf("expected error response, got type=%q", typ)
+			if typ != "error" || code != api.ErrInvalidParams {
+				t.Fatalf("type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrInvalidParams)
 			}
-			if code != api.ErrInternalError {
-				t.Errorf("code = %q, want %q (message: %q)", code, api.ErrInternalError, msg)
+			if !strings.Contains(msg, tc.want) {
+				t.Errorf("message = %q, want substring %q", msg, tc.want)
 			}
 		})
+	}
+}
+
+// TestDispatcher_UnexpectedErrorsStayInternal 是反向对照：handler 返回的普通 error
+// （真正的服务端异常）仍必须由 dispatcher 兜成 server/internal_error —— 防止「一律改码」。
+func TestDispatcher_UnexpectedErrorsStayInternal(t *testing.T) {
+	h := newErrorCodeHarness(t)
+	h.dispatcher.Register("boom", func(session api.Session, params json.RawMessage) (interface{}, error) {
+		return nil, fmt.Errorf("unexpected disk failure")
+	})
+	// initialize 只放行带 schema 的工具；这个无 schema 的测试 handler 手动放行。
+	h.session.SetAllowedTools(map[string]bool{"boom": true})
+
+	typ, code, msg := h.call(t, "boom", `{}`)
+	if typ != "error" || code != api.ErrInternalError {
+		t.Fatalf("type=%q code=%q msg=%q, want error/%q", typ, code, msg, api.ErrInternalError)
+	}
+	if !strings.Contains(msg, "unexpected disk failure") {
+		t.Errorf("message = %q, want substring %q", msg, "unexpected disk failure")
 	}
 }
 

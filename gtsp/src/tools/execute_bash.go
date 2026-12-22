@@ -131,7 +131,7 @@ func ShellCommandDescription() string {
 func ExecuteBashHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ExecuteBashParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	cmd, err := pal.ShellCommand(p.Command)

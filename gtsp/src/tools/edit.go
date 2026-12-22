@@ -74,7 +74,7 @@ var EditSchema = api.ToolDefinition{
 func EditHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p EditParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	enc, err := resolveEncoding(p.Encoding)
@@ -92,7 +92,7 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 	}
 
 	if p.OldString == p.NewString {
-		return nil, fmt.Errorf("no changes to apply: old_string and new_string are identical")
+		return nil, typedErr(api.ErrInvalidParams, "no changes to apply: old_string and new_string are identical")
 	}
 
 	f, err := os.Open(absPath)
@@ -139,11 +139,11 @@ func EditHandler(session api.Session, params json.RawMessage) (interface{}, erro
 	count := strings.Count(fileContent, p.OldString)
 
 	if count == 0 {
-		return nil, fmt.Errorf("could not find old_string in file. Ensure exact match including whitespace (if the file uses CRLF line endings, include \\r\\n in old_string)")
+		return nil, typedErr(api.ErrInvalidParams, "could not find old_string in file. Ensure exact match including whitespace (if the file uses CRLF line endings, include \\r\\n in old_string)")
 	}
 
 	if count > 1 && !p.AllowMultiple {
-		return nil, fmt.Errorf("found %d occurrences of old_string. Please provide more context or set 'allow_multiple' to true", count)
+		return nil, typedErr(api.ErrInvalidParams, "found %d occurrences of old_string. Please provide more context or set 'allow_multiple' to true", count)
 	}
 
 	// Perform replacement

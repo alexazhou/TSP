@@ -37,7 +37,7 @@ func ProcessStopHandler(session api.Session, params json.RawMessage) (interface{
 		ProcessID string `json:"process_id"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	// 与 process_output 同口径：空的 process_id 是参数错误，未知 id 是资源不存在。

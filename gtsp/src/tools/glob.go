@@ -2,7 +2,6 @@ package tools
 
 import (
 	"encoding/json"
-	"fmt"
 	"gTSP/src/api"
 	"github.com/bmatcuk/doublestar/v4"
 	"os"
@@ -54,7 +53,7 @@ var GlobSchema = api.ToolDefinition{
 func GlobHandler(session api.Session, params json.RawMessage) (interface{}, error) {
 	var p GlobParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
 	}
 
 	searchDir := p.Path
@@ -85,7 +84,7 @@ func GlobHandler(session api.Session, params json.RawMessage) (interface{}, erro
 
 	matches, err := doublestar.FilepathGlob(searchPattern, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("invalid glob pattern: %v", err)
+		return nil, typedErr(api.ErrInvalidParams, "invalid glob pattern: %v", err)
 	}
 
 	if matches == nil {

@@ -86,7 +86,7 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 | File exceeds 16 MB | `resource/too_large` | `file is too large (<N> bytes, max 16777216 bytes); use 'grep_search' or shell tools instead` |
 | File is binary (UTF-8 path) | `resource/unsupported_format` | `file appears to be binary and cannot be read as text` |
 | Invalid UTF-8 or non-round-trip encoding | `resource/unsupported_format` | `file is not valid utf-8...` / `file cannot be losslessly decoded as <enc>...` |
-| `start_line` beyond EOF | `server/internal_error` | `start_line (<N>) is beyond total lines (<M>)` |
+| `start_line` beyond EOF | `protocol/invalid_params` | `start_line (<N>) is beyond total lines (<M>)` |
 | Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
 | Permission denied | `security/os_denied` | `error opening file: ... permission denied` |
 | Invalid / unsupported `encoding` or params | `protocol/invalid_params` | `unsupported encoding "<name>"...` or `invalid parameter "<name>": <details>` |

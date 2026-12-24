@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
@@ -128,7 +129,7 @@ func ShellCommandDescription() string {
 }
 
 // ExecuteBashHandler implements execute_bash with background promotion support
-func ExecuteBashHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func ExecuteBashHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ExecuteBashParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
@@ -222,6 +223,12 @@ func ExecuteBashHandler(session api.Session, params json.RawMessage) (interface{
 	defer timer.Stop()
 
 	select {
+	case <-ctx.Done():
+		bp.Kill()
+		<-bp.WaitChan()
+		bp.WaitIO(500 * time.Millisecond)
+		bp.Close()
+		return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
 	case <-bp.WaitChan():
 		// Main shell exited before timeout; check for surviving descendants.
 		if !bp.HasLeftoverProcesses() {

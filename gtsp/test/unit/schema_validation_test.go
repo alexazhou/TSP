@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"gTSP/src/api"
@@ -31,7 +32,7 @@ func makeDispatcherWithSchema() *api.Dispatcher {
 			"additionalProperties": false,
 		},
 	}
-	d.RegisterWithSchema("test", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	d.RegisterWithSchema("test", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		return map[string]string{"ok": "yes"}, nil
 	}, schema)
 	return d
@@ -41,7 +42,7 @@ func makeDispatcherWithSchema() *api.Dispatcher {
 func initializeAndDiscard(t *testing.T, d *api.Dispatcher, client *api.StdioClient, stdout *bytes.Buffer) api.Session {
 	t.Helper()
 	session := api.NewSession()
-	d.HandleRequest(session, client, []byte(`{"id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
 	stdout.Reset()
 	return session
 }
@@ -52,10 +53,14 @@ func TestSchemaValidation_ValidParams(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := initializeAndDiscard(t, d, client, stdout)
 
-	d.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"test","input":{"name":"hello"}}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"test","input":{"name":"hello"}}`))
 
 	var resp api.Response
-	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err := json.Unmarshal(finalMsg, &resp); err != nil {
 		t.Fatalf("failed to unmarshal: %v", err)
 	}
 	if resp.Type != "result" {
@@ -69,10 +74,14 @@ func TestSchemaValidation_ExtraParams(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := initializeAndDiscard(t, d, client, stdout)
 
-	d.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"test","input":{"name":"hello","extra":"oops"}}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"test","input":{"name":"hello","extra":"oops"}}`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err := json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal: %v", err)
 	}
 	if errResp.Code != api.ErrInvalidParams {
@@ -90,10 +99,14 @@ func TestSchemaValidation_MissingRequired(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := initializeAndDiscard(t, d, client, stdout)
 
-	d.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"test","input":{"count":5}}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"test","input":{"count":5}}`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err := json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal: %v", err)
 	}
 	if errResp.Code != api.ErrInvalidParams {
@@ -111,10 +124,14 @@ func TestSchemaValidation_EmptyParams_WhenRequired(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := initializeAndDiscard(t, d, client, stdout)
 
-	d.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"test","input":{}}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"test","input":{}}`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err := json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal: %v", err)
 	}
 	if errResp.Code != api.ErrInvalidParams {
@@ -126,16 +143,20 @@ func TestSchemaValidation_NoSchema(t *testing.T) {
 	// Tools registered without a schema should not fail validation.
 	stdout := &bytes.Buffer{}
 	d := api.NewDispatcher()
-	d.Register("no_schema_tool", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	d.Register("no_schema_tool", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		return map[string]string{"ok": "yes"}, nil
 	})
 	client := api.NewStdioClient(nil, stdout)
 	session := initializeAndDiscard(t, d, client, stdout)
 
-	d.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"no_schema_tool","input":{"anything":"goes"}}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"no_schema_tool","input":{"anything":"goes"}}`))
 
 	var resp api.Response
-	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err := json.Unmarshal(finalMsg, &resp); err != nil {
 		t.Fatalf("failed to unmarshal: %v", err)
 	}
 	if resp.Type != "result" {
@@ -149,10 +170,14 @@ func TestSchemaValidation_BadJSON(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := initializeAndDiscard(t, d, client, stdout)
 
-	d.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"test","input":not-valid-json}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"test","input":not-valid-json}`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err := json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal: %v", err)
 	}
 	if errResp.Code != api.ErrParseError {

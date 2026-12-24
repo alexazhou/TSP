@@ -250,8 +250,7 @@ func (s *TSPSession) nextID() string {
 }
 
 func (s *TSPSession) callMethod(method string, input any, timeout ...time.Duration) (map[string]any, error) {
-	req := map[string]any{
-		"id":     s.nextID(),
+	req := map[string]any{"operation_id":     s.nextID(),
 		"method": method,
 		"input":  input,
 	}
@@ -266,8 +265,7 @@ func (s *TSPSession) callToolRaw(name string, params any, timeout ...time.Durati
 	if params == nil {
 		params = map[string]any{}
 	}
-	req := map[string]any{
-		"id":     s.nextID(),
+	req := map[string]any{"operation_id":     s.nextID(),
 		"method": "tool",
 		"tool":   name,
 		"input":  params,
@@ -310,24 +308,29 @@ func (s *TSPSession) callRawLine(raw []byte, timeout ...time.Duration) (map[stri
 	timer := time.NewTimer(to)
 	defer timer.Stop()
 
-	select {
-	case res, ok := <-s.lines:
-		if !ok {
-			return nil, fmt.Errorf("stdout closed before response")
+	for {
+		select {
+		case res, ok := <-s.lines:
+			if !ok {
+				return nil, fmt.Errorf("stdout closed before response")
+			}
+			if res.err != nil && res.line == "" {
+				return nil, fmt.Errorf("read response: %w", res.err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal([]byte(res.line), &m); err != nil {
+				return nil, fmt.Errorf("unmarshal response %q: %w", res.line, err)
+			}
+			typ, _ := m["type"].(string)
+			if typ == "event" || typ == "accepted" {
+				continue
+			}
+			return m, nil
+		case <-timer.C:
+			return nil, fmt.Errorf("timeout after %v waiting for response", to)
 		}
-		if res.err != nil && res.line == "" {
-			return nil, fmt.Errorf("read response: %w", res.err)
-		}
-		var m map[string]any
-		if err := json.Unmarshal([]byte(res.line), &m); err != nil {
-			return nil, fmt.Errorf("unmarshal response %q: %w", res.line, err)
-		}
-		return m, nil
-	case <-timer.C:
-		return nil, fmt.Errorf("timeout after %v waiting for response", to)
 	}
 }
-
 func (s *TSPSession) closeStdin() {
 	s.mu.Lock()
 	already := s.stdinClosed
@@ -483,8 +486,7 @@ func (w *WSSession) callMethod(method string, input any, timeout ...time.Duratio
 	if len(timeout) > 0 && timeout[0] > 0 {
 		to = timeout[0]
 	}
-	req := map[string]any{
-		"id":     w.nextID(),
+	req := map[string]any{"operation_id":     w.nextID(),
 		"method": method,
 		"input":  input,
 	}
@@ -509,8 +511,7 @@ func (w *WSSession) callTool(name string, params any, timeout ...time.Duration) 
 	if len(timeout) > 0 && timeout[0] > 0 {
 		to = timeout[0]
 	}
-	req := map[string]any{
-		"id":     w.nextID(),
+	req := map[string]any{"operation_id":     w.nextID(),
 		"method": "tool",
 		"tool":   name,
 		"input":  params,
@@ -521,8 +522,15 @@ func (w *WSSession) callTool(name string, params any, timeout ...time.Duration) 
 	}
 	_ = w.conn.SetReadDeadline(time.Now().Add(to))
 	var resp map[string]any
-	if err := w.conn.ReadJSON(&resp); err != nil {
-		w.t.Fatalf("ws read %s: %v", name, err)
+	for {
+		if err := w.conn.ReadJSON(&resp); err != nil {
+			w.t.Fatalf("ws read %s: %v", name, err)
+		}
+		typ, _ := resp["type"].(string)
+		if typ == "accepted" || typ == "event" {
+			continue
+		}
+		break
 	}
 	if typ, _ := resp["type"].(string); typ == "error" {
 		body, _ := json.Marshal(resp)

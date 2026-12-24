@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
@@ -33,7 +34,7 @@ var ProcessListSchema = api.ToolDefinition{
 	},
 }
 
-func ProcessListHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func ProcessListHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	procs := api.GlobalProcessRegistry.List()
 
 	processes := make([]ProcessInfo, 0, len(procs))

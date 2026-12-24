@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
@@ -32,7 +33,7 @@ type ProcessStopResult struct {
 	Message   string `json:"message,omitempty"`
 }
 
-func ProcessStopHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func ProcessStopHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p struct {
 		ProcessID string `json:"process_id"`
 	}

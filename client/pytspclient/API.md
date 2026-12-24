@@ -108,3 +108,11 @@ adapter.to_tool_messages(results) -> List[dict]
 |-------|------|-------------|
 | `code` | str | Error code (e.g. `resource/not_found`) |
 | `message` | str | Error message |
+
+## Cancel
+
+```python
+await client.cancel(target_operation_id)
+```
+
+Cancels an in-flight tool call. The cancelled call raises `TSPException` with code `operation/cancelled`. Protocol field `id` was renamed to `operation_id`; tool calls first receive `type: accepted` then a final `result`/`error`.

@@ -47,7 +47,7 @@ def test_concurrent_sessions():
     
     # Send initialize to all at once
     for i, proc in enumerate(procs):
-        init = json.dumps({"id": str(i), "method": "initialize", "input": {"protocolVersion": "0.3"}})
+        init = json.dumps({"operation_id": str(i), "method": "initialize", "input": {"protocolVersion": "0.3"}})
         proc.stdin.write((init + "\n").encode())
         proc.stdin.flush()
     
@@ -77,7 +77,7 @@ def test_concurrent_sessions():
     # Clean up
     for proc in procs:
         try:
-            shutdown = json.dumps({"id": "99", "method": "shutdown", "input": {}})
+            shutdown = json.dumps({"operation_id": "99", "method": "shutdown", "input": {}})
             proc.stdin.write((shutdown + "\n").encode())
             proc.stdin.flush()
         except:

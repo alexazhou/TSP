@@ -13,8 +13,10 @@
    - 2.3 [Message Framing](#23-message-framing)
    - 2.4 [Request](#24-request)
    - 2.5 [Response](#25-response)
+   - 2.5.1 [Accepted](#251-accepted)
    - 2.6 [Error Response](#26-error-response)
    - 2.7 [Event](#27-event)
+   - 2.8 [Cancel](#28-cancel)
 3. [Lifecycle](#3-lifecycle)
    - 3.1 [Initialize](#31-initialize)
    - 3.2 [Sandbox Config](#32-sandbox-config) *(optional)*
@@ -42,7 +44,7 @@ The design goals are:
 
 - **Simplicity** — A single JSON object per message, minimal handshake.
 - **Transport agnosticism** — Same message format works over stdio and WebSocket.
-- **Concurrency** — Multiple requests can be in-flight simultaneously; responses are correlated by `id`.
+- **Concurrency** — Multiple requests can be in-flight simultaneously; responses are correlated by `operation_id`.
 - **LLM-native** — Tool schemas are expressed in the format expected by major LLM APIs (Anthropic, OpenAI), and delivered at connection time via `initialize`.
 - **Safety** — A workdir sandbox prevents path traversal; clients can further restrict the tool set via capability filtering in `initialize`.
 
@@ -97,8 +99,7 @@ The server SHOULD reject the upgrade with HTTP 401 if the token is missing or in
 For environments that cannot set custom HTTP headers (e.g. browser `WebSocket` API), pass the token in the `initialize` request's `input.auth.token` field.
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
         "protocolVersion": "0.3",
@@ -137,13 +138,13 @@ A Request is sent from client to server. The `method` field discriminates the me
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | string | Yes | Unique identifier. Echoed back in the response for correlation. |
-| `method` | string | Yes | `"initialize"`, `"sandbox"` *(optional)*, `"tool"`, or `"shutdown"`. |
+| `operation_id` | string | Yes | Unique identifier. Echoed back in the response for correlation. |
+| `method` | string | Yes | `"initialize"`, `"sandbox"` *(optional)*, `"tool"`, `"cancel"`, or `"shutdown"`. |
 | `tool` | string | When `method="tool"` | Name of the tool to invoke (e.g. `"read_file"`). |
 | `input` | object | Yes | Request-specific parameters. Structure depends on `method` and `tool`. |
 
 ```json
-{"id":"req-1","method":"tool","tool":"read_file","input":{"file_path":"src/main.go"}}
+{"operation_id":"req-1","method":"tool","tool":"read_file","input":{"file_path":"src/main.go"}}
 ```
 
 ### 2.5 Response
@@ -152,14 +153,37 @@ Sent by the server after successfully executing a request.
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Echoes the `id` from the originating Request. |
+| `operation_id` | string | Echoes the `operation_id` from the originating Request. |
 | `type` | `"result"` | Always `"result"` for a successful response. |
 | `result` | object | The tool's output. Structure depends on the tool. May include the reserved `__extend` object (see below). |
 
 **Reserved extension field (`result.__extend`):** Tool results may include an optional `__extend` object to carry out-of-band metadata intended for host/UI rendering (such as a unified `diff` from `edit`). LLM-facing client adapters SHOULD strip `__extend` before forwarding `result` to the model so it does not consume model context.
 
 ```json
-{"id":"req-1","type":"result","result":{"content":"package main\n...","total_lines":171}}
+{"operation_id":"req-1","type":"result","result":{"content":"package main\n...","total_lines":171}}
+```
+
+### 2.5.1 Accepted
+
+Sent by the server after a `tool` request passes all pre-execution checks (initialized, tool exists, authorized, parameter validation) and **before** the tool handler runs. Lifecycle methods (`initialize`, `sandbox`, `shutdown`, `cancel`) do **not** emit `accepted`.
+
+| Field | Type | Description |
+|---|---|---|
+| `operation_id` | string | Echoes the `operation_id` from the originating Request. |
+| `type` | `"accepted"` | Always `"accepted"`. |
+
+```json
+{"operation_id":"req-1","type":"accepted"}
+```
+
+Clients MUST treat `accepted` as an intermediate acknowledgment, not a final outcome. The same `operation_id` will later receive exactly one final `result` or `error` response. A request that fails pre-execution checks returns `error` immediately and does **not** emit `accepted`.
+
+Typical flow:
+
+```text
+↓ {"operation_id":"req-1","method":"tool","tool":"grep_search","input":{"pattern":"TODO","dir_path":"."}}
+↑ {"operation_id":"req-1","type":"accepted"}
+↑ {"operation_id":"req-1","type":"result","result":{"matches":[]}}
 ```
 
 ### 2.6 Error Response
@@ -168,20 +192,20 @@ Sent when the server cannot execute the request.
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string \| null | Echoes the request `id`. `null` if the request could not be parsed. |
+| `operation_id` | string \| null | Echoes the request `operation_id`. `null` if the request could not be parsed. |
 | `type` | `"error"` | Always `"error"`. |
 | `code` | ErrorCode | Machine-readable error code. See [§6 Error Codes](#6-error-codes). |
 | `error` | string \| object | Human-readable description, or structured detail for complex errors. |
 
 ```json
-{"id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go"}
+{"operation_id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go"}
 ```
 
-When JSON parsing fails (`protocol/parse_error`), the `id` cannot be extracted and is set to `null`. Clients MUST identify these responses by `code` rather than `id`.
+When JSON parsing fails (`protocol/parse_error`), the `operation_id` cannot be extracted and is set to `null`. Clients MUST identify these responses by `code` rather than `operation_id`.
 
 ### 2.7 Event
 
-An unsolicited message from server to client. Events have no `id` and require no reply.
+An unsolicited message from server to client. Events have no `operation_id` and require no reply.
 
 | Field | Type | Description |
 |---|---|---|
@@ -190,6 +214,37 @@ An unsolicited message from server to client. Events have no `id` and require no
 | `data` | object | Event-specific payload. |
 
 ---
+
+### 2.8 Cancel
+
+The `cancel` method cancels an in-flight `tool` operation that has already been `accepted` but has not yet returned a final response.
+
+**Request:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation_id` | string | Yes | Correlation id for this cancel request itself. |
+| `method` | `"cancel"` | Yes | |
+| `input.target_operation_id` | string | Yes | The `operation_id` of the tool call to cancel. |
+
+```json
+{"operation_id":"req-2","method":"cancel","input":{"target_operation_id":"req-1"}}
+```
+
+**Responses:**
+
+- The cancel request itself returns `type: "result"` with an empty object on success, or `error` if the target is unknown / not in flight (`resource/not_found`) or params are invalid.
+- The cancelled tool call returns a final `error` with `code: "operation/cancelled"`.
+
+```text
+↓ {"operation_id":"req-1","method":"tool","tool":"grep_search","input":{"pattern":"TODO","dir_path":"."}}
+↑ {"operation_id":"req-1","type":"accepted"}
+↓ {"operation_id":"req-2","method":"cancel","input":{"target_operation_id":"req-1"}}
+↑ {"operation_id":"req-2","type":"result","result":{}}
+↑ {"operation_id":"req-1","type":"error","code":"operation/cancelled","error":"cancelled"}
+```
+
+Cancellation is cooperative at the tool layer: long-running tools such as `execute_bash`, `grep_search`, `glob`, and `list_dir` abort in-progress work. Background processes that outlive a completed `execute_bash` call continue to use `process_id` / `process_stop` and are not renamed.
 
 ## 3. Lifecycle
 
@@ -278,7 +333,7 @@ Client                                                         Server
 
 ### 3.3 Tool
 
-After `initialize` (and optionally `sandbox`), the client may invoke tools at any time until `shutdown`. Tool requests are independent and may be sent concurrently; responses may arrive in a different order and MUST be correlated by `id`.
+After `initialize` (and optionally `sandbox`), the client may invoke tools at any time until `shutdown`. Tool requests are independent and may be sent concurrently; responses may arrive in a different order and MUST be correlated by `operation_id`.
 
 To invoke a tool, send `method: "tool"` with the tool name and input:
 
@@ -296,7 +351,7 @@ For the full tool schema reference, concurrency model, and long-running process 
 
 TSP uses a two-phase shutdown to allow the server to clean up resources (background processes, temporary files, log buffers).
 
-**Phase 1 — shutdown request:** The client sends `{"id":"...","method":"shutdown","input":{}}`. The server MUST:
+**Phase 1 — shutdown request:** The client sends `{"operation_id":"...","method":"shutdown","input":{}}`. The server MUST:
 1. Stop accepting new requests (return `protocol/shutting_down` for any that arrive).
 2. Wait for all in-flight requests to complete.
 3. Terminate all background processes created by long-running `execute_bash` calls.
@@ -394,7 +449,7 @@ Ordinary scientific notation stays valid and unchanged: `1e3`, `2.5e-3`, `2.0`, 
 Servers MUST support concurrent request execution:
 
 - Requests are processed as they arrive; responses may arrive in a **different order**.
-- Clients MUST use the `id` field to correlate responses with requests.
+- Clients MUST use the `operation_id` field to correlate responses with requests.
 
 ```
 Client                Server
@@ -558,8 +613,8 @@ Formal TypeScript definitions and concrete examples for all protocol messages. T
 type Request = LifecycleRequest | ToolRequest;
 
 interface BaseRequest {
-    id: string;
-    method: "initialize" | "sandbox" | "tool" | "shutdown";
+    operation_id: string;
+    method: "initialize" | "sandbox" | "tool" | "cancel" | "shutdown";
     input: object;
 }
 
@@ -576,14 +631,13 @@ interface ToolRequest extends BaseRequest {
 **Example — lifecycle request:**
 
 ```json
-{"id":"init-1","method":"initialize","input":{"protocolVersion":"0.3","clientInfo":{"name":"my-agent"}}}
+{"operation_id":"init-1","method":"initialize","input":{"protocolVersion":"0.3","clientInfo":{"name":"my-agent"}}}
 ```
 
 **Example — tool invocation:**
 
 ```json
-{
-    "id": "req-42",
+{"operation_id": "req-42",
     "method": "tool",
     "tool": "read_file",
     "input": {
@@ -598,7 +652,7 @@ interface ToolRequest extends BaseRequest {
 
 ```typescript
 interface Response {
-    id: string;
+    operation_id: string;
     type: "result";
     result: object;
 }
@@ -607,8 +661,7 @@ interface Response {
 **Example:**
 
 ```json
-{
-    "id": "req-42",
+{"operation_id": "req-42",
     "type": "result",
     "result": {
         "file_path": "src/main.go",
@@ -624,7 +677,7 @@ interface Response {
 
 ```typescript
 interface ErrorResponse {
-    id: string | null;
+    operation_operation_id: string | null;
     type: "error";
     code: ErrorCode;
     error: string | object;
@@ -634,8 +687,7 @@ interface ErrorResponse {
 **Example — security error:**
 
 ```json
-{
-    "id": "req-42",
+{"operation_id": "req-42",
     "type": "error",
     "code": "security/sandbox_denied",
     "error": "path \"../etc/passwd\" is outside of workdir \"/home/user/project\""
@@ -645,8 +697,7 @@ interface ErrorResponse {
 **Example — execution timeout with structured error:**
 
 ```json
-{
-    "id": "req-10",
+{"operation_id": "req-10",
     "type": "error",
     "code": "exec/timeout",
     "error": {
@@ -658,11 +709,10 @@ interface ErrorResponse {
 }
 ```
 
-**Example — parse error (`id` is null):**
+**Example — parse error (`operation_id` is null):**
 
 ```json
-{
-    "id": null,
+{"operation_id": null,
     "type": "error",
     "code": "protocol/parse_error",
     "error": "invalid JSON: unexpected end of JSON input"
@@ -767,8 +817,7 @@ interface SandboxResult {
 **Example — full tool set:**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
         "protocolVersion": "0.3",
@@ -780,8 +829,7 @@ interface SandboxResult {
 **Example — read-only agent (exclude write and execute tools):**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
         "protocolVersion": "0.3",
@@ -796,8 +844,7 @@ interface SandboxResult {
 **Example — minimal agent with explicit whitelist:**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
         "protocolVersion": "0.3",
@@ -811,8 +858,7 @@ interface SandboxResult {
 **Example — response (server supports sandbox):**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "type": "result",
     "result": {
         "protocolVersion": "0.3",
@@ -832,7 +878,7 @@ interface SandboxResult {
 **Example — sandbox request (restrict reads to `/project/src`, writes to `/project/out`):**
 
 ```json
-{"id": "sb-1", "method": "sandbox", "input": {
+{"operation_id": "sb-1", "method": "sandbox", "input": {
     "read":  ["/project/src", "/project/docs"],
     "write": ["/project/out"]
 }}
@@ -841,7 +887,7 @@ interface SandboxResult {
 **Example — sandbox response:**
 
 ```json
-{"id": "sb-1", "type": "result", "result": {
+{"operation_id": "sb-1", "type": "result", "result": {
     "workdir": "/project",
     "read":  ["/project/src", "/project/docs"],
     "write": ["/project/out"]
@@ -851,8 +897,7 @@ interface SandboxResult {
 **Example — version incompatibility error:**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "type": "error",
     "code": "protocol/parse_error",
     "error": "unsupported protocol version \"1.0\"; server supports \"0.3\""
@@ -864,13 +909,13 @@ interface SandboxResult {
 **Request:**
 
 ```json
-{"id":"shutdown-1","method":"shutdown","input":{}}
+{"operation_id":"shutdown-1","method":"shutdown","input":{}}
 ```
 
 **Response:**
 
 ```json
-{"id":"shutdown-1","type":"result","result":{}}
+{"operation_id":"shutdown-1","type":"result","result":{}}
 ```
 
 ### Tool Definition

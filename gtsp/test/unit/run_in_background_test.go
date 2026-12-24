@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestRunInBackgroundIsNotTaskTimeoutZero(t *testing.T) {
 
 	t.Run("task_timeout_zero_blocks_and_returns_sync_result", func(t *testing.T) {
 		start := time.Now()
-		res, err := tools.ExecuteBashHandler(session,
+		res, err := tools.ExecuteBashHandler(context.Background(), session,
 			json.RawMessage(`{"command":"sleep 3","task_timeout":0,"timeout_action":"background"}`))
 		elapsed := time.Since(start)
 		if err != nil {
@@ -48,7 +49,7 @@ func TestRunInBackgroundIsNotTaskTimeoutZero(t *testing.T) {
 
 	t.Run("run_in_background_returns_immediately", func(t *testing.T) {
 		start := time.Now()
-		res, err := tools.ExecuteBashHandler(session,
+		res, err := tools.ExecuteBashHandler(context.Background(), session,
 			json.RawMessage(`{"command":"sleep 3","run_in_background":true}`))
 		elapsed := time.Since(start)
 		if err != nil {

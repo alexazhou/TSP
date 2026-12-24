@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"gTSP/src/api"
@@ -10,6 +11,27 @@ import (
 	"testing"
 	"time"
 )
+
+func readFinalResponse(t *testing.T, ch <-chan []byte, timeout time.Duration) api.Response {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case data := <-ch:
+			var resp api.Response
+			if err := json.Unmarshal(data, &resp); err != nil {
+				t.Fatalf("unmarshal: %v (%s)", err, data)
+			}
+			if resp.Type == "accepted" || resp.Type == "event" {
+				continue
+			}
+			return resp
+		case <-deadline:
+			t.Fatal("Timeout waiting for final response")
+			return api.Response{}
+		}
+	}
+}
 
 type mockWriter struct {
 	responses chan []byte
@@ -30,7 +52,7 @@ func (m *mockWriter) Write(p []byte) (n int, err error) {
 func initDispatcher(d *api.Dispatcher, s api.Session) {
 	var buf bytes.Buffer
 	client := api.NewStdioClient(nil, &buf)
-	d.HandleRequest(s, client, []byte(`{"id":"_init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	d.HandleRequest(s, client, []byte(`{"operation_id":"_init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
 }
 
 func TestDispatcher_Concurrency(t *testing.T) {
@@ -41,11 +63,11 @@ func TestDispatcher_Concurrency(t *testing.T) {
 	stdioClient := api.NewStdioClient(reader, mockStdout)
 
 	// Register a slow tool and a fast tool
-	dispatcher.Register("slow_tool", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	dispatcher.Register("slow_tool", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		time.Sleep(500 * time.Millisecond)
 		return map[string]string{"result": "slow_done"}, nil
 	})
-	dispatcher.Register("fast_tool", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	dispatcher.Register("fast_tool", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		return map[string]string{"result": "fast_done"}, nil
 	})
 
@@ -57,9 +79,9 @@ func TestDispatcher_Concurrency(t *testing.T) {
 
 	// Send slow request then fast request immediately
 	go func() {
-		writer.Write([]byte(`{"id": "slow", "method": "tool", "tool": "slow_tool", "input": {}}` + "\n"))
+		writer.Write([]byte(`{"operation_id": "slow", "method": "tool", "tool": "slow_tool", "input": {}}` + "\n"))
 		time.Sleep(50 * time.Millisecond) // Ensure order in stdin
-		writer.Write([]byte(`{"id": "fast", "method": "tool", "tool": "fast_tool", "input": {}}` + "\n"))
+		writer.Write([]byte(`{"operation_id": "fast", "method": "tool", "tool": "fast_tool", "input": {}}` + "\n"))
 		time.Sleep(100 * time.Millisecond)
 		writer.Close()
 	}()
@@ -68,24 +90,12 @@ func TestDispatcher_Concurrency(t *testing.T) {
 	var secondID string
 
 	// Collect first response
-	select {
-	case data := <-mockStdout.responses:
-		var resp api.Response
-		json.Unmarshal(data, &resp)
-		firstID = resp.ID
-	case <-time.After(1 * time.Second):
-		t.Fatal("Timeout waiting for first response")
-	}
+	resp := readFinalResponse(t, mockStdout.responses, 1*time.Second)
+	firstID = resp.OperationID
 
 	// Collect second response
-	select {
-	case data := <-mockStdout.responses:
-		var resp api.Response
-		json.Unmarshal(data, &resp)
-		secondID = resp.ID
-	case <-time.After(1 * time.Second):
-		t.Fatal("Timeout waiting for second response")
-	}
+	resp2 := readFinalResponse(t, mockStdout.responses, 1*time.Second)
+	secondID = resp2.OperationID
 
 	// In a serial model, "slow" would be first.
 	// In a concurrent model, "fast" should be first because "slow" takes 500ms.
@@ -114,9 +124,9 @@ func TestExecuteBash_Concurrency(t *testing.T) {
 
 	// Send a long sleep and a quick echo
 	go func() {
-		writer.Write([]byte(`{"id": "bash_slow", "method": "tool", "tool": "execute_bash", "input": {"command": "sleep 0.5"}}` + "\n"))
+		writer.Write([]byte(`{"operation_id": "bash_slow", "method": "tool", "tool": "execute_bash", "input": {"command": "sleep 0.5"}}` + "\n"))
 		time.Sleep(50 * time.Millisecond)
-		writer.Write([]byte(`{"id": "bash_fast", "method": "tool", "tool": "execute_bash", "input": {"command": "echo fast"}}` + "\n"))
+		writer.Write([]byte(`{"operation_id": "bash_fast", "method": "tool", "tool": "execute_bash", "input": {"command": "echo fast"}}` + "\n"))
 		time.Sleep(100 * time.Millisecond)
 		writer.Close()
 	}()
@@ -124,14 +134,8 @@ func TestExecuteBash_Concurrency(t *testing.T) {
 	// We expect bash_fast to return its result while bash_slow is still sleeping
 	var firstID string
 
-	select {
-	case data := <-mockStdout.responses:
-		var resp api.Response
-		json.Unmarshal(data, &resp)
-		firstID = resp.ID
-	case <-time.After(1 * time.Second):
-		t.Fatal("Timeout")
-	}
+	resp := readFinalResponse(t, mockStdout.responses, 1*time.Second)
+	firstID = resp.OperationID
 
 	if firstID != "bash_fast" {
 		t.Errorf("Expected bash_fast to finish first, but got %q", firstID)

@@ -4,6 +4,7 @@ package unit_test
 // include_output 零拷贝、参数校验、绝对 deadline、handover/后台新字段、schema 断言。
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"runtime"
@@ -25,7 +26,7 @@ func callProcessOutput(t *testing.T, session api.Session, params map[string]inte
 	if err != nil {
 		t.Fatalf("marshal params: %v", err)
 	}
-	res, err := tools.ProcessOutputHandler(session, raw)
+	res, err := tools.ProcessOutputHandler(context.Background(), session, raw)
 	if err != nil {
 		return tools.ProcessOutputResult{}, err
 	}
@@ -52,7 +53,7 @@ func startBackground(t *testing.T, session api.Session, command string) string {
 	if err != nil {
 		t.Fatalf("marshal params: %v", err)
 	}
-	res, err := tools.ExecuteBashHandler(session, raw)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, raw)
 	if err != nil {
 		t.Fatalf("execute_bash failed: %v", err)
 	}
@@ -61,7 +62,7 @@ func startBackground(t *testing.T, session api.Session, command string) string {
 		t.Fatalf("expected BashBackgroundResult, got %T", res)
 	}
 	t.Cleanup(func() {
-		_, _ = tools.ProcessStopHandler(session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID)))
+		_, _ = tools.ProcessStopHandler(context.Background(), session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID)))
 	})
 	return bg.ProcessID
 }
@@ -422,7 +423,7 @@ func TestProcessOutputIncludeOutputFalseIsZeroCopy(t *testing.T) {
 	}
 
 	allocsStatus := testing.AllocsPerRun(50, func() {
-		if _, err := tools.ProcessOutputHandler(session, rawOff); err != nil {
+		if _, err := tools.ProcessOutputHandler(context.Background(), session, rawOff); err != nil {
 			t.Fatalf("handler failed: %v", err)
 		}
 	})
@@ -433,7 +434,7 @@ func TestProcessOutputIncludeOutputFalseIsZeroCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	allocsWithText := testing.AllocsPerRun(50, func() {
-		if _, err := tools.ProcessOutputHandler(session, rawOn); err != nil {
+		if _, err := tools.ProcessOutputHandler(context.Background(), session, rawOn); err != nil {
 			t.Fatalf("handler failed: %v", err)
 		}
 	})
@@ -456,7 +457,7 @@ func TestProcessOutputIncludeOutputFalseIsZeroCopy(t *testing.T) {
 		runtime.GC()
 		runtime.ReadMemStats(&before)
 		for i := 0; i < runs; i++ {
-			if _, err := tools.ProcessOutputHandler(session, raw); err != nil {
+			if _, err := tools.ProcessOutputHandler(context.Background(), session, raw); err != nil {
 				t.Fatalf("handler failed: %v", err)
 			}
 		}
@@ -534,7 +535,7 @@ func TestProcessOutputBlockHonorsAbsoluteDeadlineWithLeftover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := tools.ExecuteBashHandler(session, raw)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, raw)
 	if err != nil {
 		t.Fatalf("execute_bash failed: %v", err)
 	}
@@ -543,7 +544,7 @@ func TestProcessOutputBlockHonorsAbsoluteDeadlineWithLeftover(t *testing.T) {
 		t.Fatalf("expected a handover result with process_id, got %T", res)
 	}
 	t.Cleanup(func() {
-		_, _ = tools.ProcessStopHandler(session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, handover.ProcessID)))
+		_, _ = tools.ProcessStopHandler(context.Background(), session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, handover.ProcessID)))
 	})
 
 	start := time.Now()
@@ -580,7 +581,7 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 			"command":      "sleep 20 & echo handed_over",
 			"task_timeout": 10,
 		})
-		res, err := tools.ExecuteBashHandler(session, raw)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("execute_bash failed: %v", err)
 		}
@@ -589,7 +590,7 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 			t.Fatalf("expected handover ExecuteBashResult, got %T", res)
 		}
 		t.Cleanup(func() {
-			_, _ = tools.ProcessStopHandler(session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, got.ProcessID)))
+			_, _ = tools.ProcessStopHandler(context.Background(), session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, got.ProcessID)))
 		})
 		if got.StdoutOffset == nil || got.StderrOffset == nil {
 			t.Fatalf("handover must expose stdout_offset/stderr_offset cursors")
@@ -604,7 +605,7 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 			"command":      `i=0; while [ $i -lt 3000 ]; do printf 'L%06d\n' $i; i=$((i+1)); done; sleep 20`,
 			"task_timeout": 1,
 		})
-		res, err := tools.ExecuteBashHandler(session, raw)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("execute_bash failed: %v", err)
 		}
@@ -613,7 +614,7 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 			t.Fatalf("expected BashBackgroundResult, got %T", res)
 		}
 		t.Cleanup(func() {
-			_, _ = tools.ProcessStopHandler(session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID)))
+			_, _ = tools.ProcessStopHandler(context.Background(), session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID)))
 		})
 		if len(bg.Stdout) > maxOutputBytesForTest {
 			t.Errorf("promotion stdout = %d bytes, want <= 50 KB", len(bg.Stdout))
@@ -631,7 +632,7 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 
 	t.Run("run_in_background_returns_zero_cursor", func(t *testing.T) {
 		raw, _ := json.Marshal(map[string]interface{}{"command": "sleep 5", "run_in_background": true})
-		res, err := tools.ExecuteBashHandler(session, raw)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("execute_bash failed: %v", err)
 		}
@@ -640,7 +641,7 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 			t.Fatalf("expected BashBackgroundResult, got %T", res)
 		}
 		t.Cleanup(func() {
-			_, _ = tools.ProcessStopHandler(session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID)))
+			_, _ = tools.ProcessStopHandler(context.Background(), session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID)))
 		})
 		if bg.Stdout != "" || bg.Stderr != "" || bg.Truncated {
 			t.Errorf("immediate background start must return empty untruncated output, got %+v", bg)
@@ -724,7 +725,7 @@ func TestProcessOutput_LosslessUTF8PaginationDoesNotMarkTruncated(t *testing.T) 
 	// ~60 KB of 3-byte UTF-8 runes across 200 lines (< 1000 lines, < 512 KB ring).
 	cmd := `awk 'BEGIN{s=""; for(j=0;j<100;j++) s=s "中"; for(i=0;i<200;i++) printf "%03d-%s\n", i, s}'`
 	reqBytes, _ := json.Marshal(map[string]interface{}{"command": cmd, "run_in_background": true})
-	raw, err := tools.ExecuteBashHandler(session, reqBytes)
+	raw, err := tools.ExecuteBashHandler(context.Background(), session, reqBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

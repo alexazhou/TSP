@@ -43,7 +43,7 @@ class ConnectionBase:
         with self._lock:
             self._pending[req_id] = {"event": event, "result": None}
 
-        msg: dict = {"id": req_id, "method": method, "input": input_dict}
+        msg: dict = {"operation_id": req_id, "method": method, "input": input_dict}
         if tool is not None:
             msg["tool"] = tool
         self._send(json.dumps(msg))
@@ -51,7 +51,7 @@ class ConnectionBase:
         if not event.wait(timeout):
             with self._lock:
                 self._pending.pop(req_id, None)
-            raise TimeoutError(f"No response for id={req_id} within {timeout}s")
+            raise TimeoutError(f"No response for operation_id={req_id} within {timeout}s")
 
         with self._lock:
             entry = self._pending.pop(req_id)
@@ -69,7 +69,9 @@ class ConnectionBase:
             msg = json.loads(line)
         except json.JSONDecodeError:
             return
-        req_id = msg.get("id")
+        if msg.get("type") == "accepted":
+            return
+        req_id = msg.get("operation_id")
         if req_id is None:
             return
         with self._lock:

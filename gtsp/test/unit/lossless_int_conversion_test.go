@@ -15,6 +15,7 @@ package unit_test
 //   - 转换幂等；转换前后数值精确相等（不经过 float64）。
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -365,7 +366,7 @@ func newConversionHarness(t *testing.T, schema map[string]interface{}) *conversi
 	h := &conversionHarness{dispatcher: api.NewDispatcher(), stdout: &bytes.Buffer{}}
 	h.client = api.NewStdioClient(nil, h.stdout)
 	definition := api.ToolDefinition{Name: "probe", Description: "probe", InputSchema: schema}
-	handler := func(_ api.Session, params json.RawMessage) (interface{}, error) {
+	handler := func(_ context.Context, _ api.Session, params json.RawMessage) (interface{}, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.calls++
@@ -377,7 +378,7 @@ func newConversionHarness(t *testing.T, schema map[string]interface{}) *conversi
 	}
 
 	h.session = api.NewSession()
-	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"id":"init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"operation_id":"init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
 	h.stdout.Reset()
 	return h
 }
@@ -390,7 +391,7 @@ func (h *conversionHarness) call(t *testing.T, inputJSON string) (respType, code
 	h.mu.Unlock()
 	h.stdout.Reset()
 
-	request := fmt.Sprintf(`{"id":"1","method":"tool","tool":"probe","input":%s}`, inputJSON)
+	request := fmt.Sprintf(`{"operation_id":"1","method":"tool","tool":"probe","input":%s}`, inputJSON)
 	h.dispatcher.HandleRequest(h.session, h.client, []byte(request))
 
 	raw := append([]byte(nil), h.stdout.Bytes()...)
@@ -402,7 +403,11 @@ func (h *conversionHarness) call(t *testing.T, inputJSON string) (respType, code
 		Code  string      `json:"code"`
 		Error interface{} `json:"error"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
+	final, err := lastProtocolMessage(raw)
+	if err != nil {
+		t.Fatalf("bad response: %v", err)
+	}
+	if err := json.Unmarshal(final, &envelope); err != nil {
 		t.Fatalf("%s: response is not JSON: %v (%s)", inputJSON, err, raw)
 	}
 	text, _ := envelope.Error.(string)

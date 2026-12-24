@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -38,7 +39,7 @@ func callWriteFile(t *testing.T, session api.Session, path, content, enc string)
 		payload["encoding"] = enc
 	}
 	raw, _ := json.Marshal(payload)
-	res, err := tools.WriteFileHandler(session, raw)
+	res, err := tools.WriteFileHandler(context.Background(), session, raw)
 	if err != nil {
 		return tools.WriteFileResult{}, err
 	}
@@ -60,7 +61,7 @@ func callReadFile(t *testing.T, session api.Session, path, enc string, startLine
 		payload["end_line"] = endLine
 	}
 	raw, _ := json.Marshal(payload)
-	res, err := tools.ReadFileHandler(session, raw)
+	res, err := tools.ReadFileHandler(context.Background(), session, raw)
 	if err != nil {
 		return tools.ReadFileResult{}, err
 	}
@@ -78,7 +79,7 @@ func callEditFile(t *testing.T, session api.Session, path, oldStr, newStr, enc s
 		payload["encoding"] = enc
 	}
 	raw, _ := json.Marshal(payload)
-	res, err := tools.EditHandler(session, raw)
+	res, err := tools.EditHandler(context.Background(), session, raw)
 	if err != nil {
 		return tools.EditResult{}, err
 	}
@@ -625,14 +626,14 @@ func TestEncoding_NormalizationNullAndEmptyFile(t *testing.T) {
 			"content":   "hello null\n",
 			"encoding":  nil,
 		})
-		if _, err := tools.WriteFileHandler(session, wRaw); err != nil {
+		if _, err := tools.WriteFileHandler(context.Background(), session, wRaw); err != nil {
 			t.Fatalf("write with null encoding failed: %v", err)
 		}
 		rRaw, _ := json.Marshal(map[string]interface{}{
 			"file_path": filepath.ToSlash(path),
 			"encoding":  nil,
 		})
-		res, err := tools.ReadFileHandler(session, rRaw)
+		res, err := tools.ReadFileHandler(context.Background(), session, rRaw)
 		if err != nil {
 			t.Fatalf("read with null encoding failed: %v", err)
 		}
@@ -645,7 +646,7 @@ func TestEncoding_NormalizationNullAndEmptyFile(t *testing.T) {
 			"new_string": "hi",
 			"encoding":   nil,
 		})
-		if _, err := tools.EditHandler(session, eRaw); err != nil {
+		if _, err := tools.EditHandler(context.Background(), session, eRaw); err != nil {
 			t.Fatalf("edit with null encoding failed: %v", err)
 		}
 	})

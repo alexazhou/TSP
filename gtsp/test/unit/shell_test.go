@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"gTSP/src/tools"
@@ -32,7 +33,7 @@ func TestExecuteBashHandler(t *testing.T) {
 	session := setupShellTestSession()
 	t.Run("success command", func(t *testing.T) {
 		params := json.RawMessage(`{"command": "echo 'hello world'"}`)
-		res, err := tools.ExecuteBashHandler(session, params)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +51,7 @@ func TestExecuteBashHandler(t *testing.T) {
 
 	t.Run("failed command", func(t *testing.T) {
 		params := json.RawMessage(`{"command": "exit 42"}`)
-		res, err := tools.ExecuteBashHandler(session, params)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +66,7 @@ func TestExecuteBashHandler(t *testing.T) {
 
 	t.Run("command not found", func(t *testing.T) {
 		params := json.RawMessage(`{"command": "xyz"}`)
-		res, err := tools.ExecuteBashHandler(session, params)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +88,7 @@ func TestExecuteBashHandler(t *testing.T) {
 
 	t.Run("stderr capture", func(t *testing.T) {
 		params := json.RawMessage(`{"command": "echo 'error message' >&2"}`)
-		res, err := tools.ExecuteBashHandler(session, params)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +104,7 @@ func TestExecuteBashHandler(t *testing.T) {
 		// busybox ash / dash 都不展开，会原样输出 "{1..2000}" 只产生 1 行，
 		// 导致这个测试在 Windows（busybox）上静默失去断言意义。
 		params := json.RawMessage(`{"command": "i=1; while [ $i -le 2000 ]; do echo \"Line $i\"; i=$((i+1)); done"}`)
-		res, err := tools.ExecuteBashHandler(session, params)
+		res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +141,7 @@ func TestExecuteBash_RunInBackground(t *testing.T) {
 
 	session := setupShellTestSession()
 	params := json.RawMessage(`{"command": "sleep 10", "run_in_background": true}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestExecuteBash_RunInBackground(t *testing.T) {
 
 	// Clean up
 	stopParams := json.RawMessage(`{"process_id": "` + result.ProcessID + `"}`)
-	tools.ProcessStopHandler(session, stopParams)
+	tools.ProcessStopHandler(context.Background(), session, stopParams)
 }
 
 func TestExecuteBash_TaskTimeout(t *testing.T) {
@@ -166,7 +167,7 @@ func TestExecuteBash_TaskTimeout(t *testing.T) {
 	session := setupShellTestSession()
 	// task_timeout:1 with a command that sleeps for 5 seconds
 	params := json.RawMessage(`{"command": "sleep 5", "task_timeout": 1}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -183,7 +184,7 @@ func TestExecuteBash_TaskTimeout(t *testing.T) {
 
 	// Clean up
 	stopParams := json.RawMessage(`{"process_id": "` + result.ProcessID + `"}`)
-	tools.ProcessStopHandler(session, stopParams)
+	tools.ProcessStopHandler(context.Background(), session, stopParams)
 }
 
 func TestExecuteBash_DefaultTimeout(t *testing.T) {
@@ -193,7 +194,7 @@ func TestExecuteBash_DefaultTimeout(t *testing.T) {
 	// No task_timeout specified → should use default 60s, but we use a short sleep
 	// to verify that the default timeout mechanism works (command finishes before timeout)
 	params := json.RawMessage(`{"command": "echo default_ok"}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -216,7 +217,7 @@ func TestExecuteBash_DefaultTimeoutPromotesBackground(t *testing.T) {
 	// No task_timeout, command sleeps 5s → should be promoted to background after default timeout
 	// We can't wait 60s in a test, so use task_timeout:2 to verify the default path works
 	params := json.RawMessage(`{"command": "sleep 10", "task_timeout": 2}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -230,7 +231,7 @@ func TestExecuteBash_DefaultTimeoutPromotesBackground(t *testing.T) {
 
 	// Clean up
 	stopParams := json.RawMessage(`{"process_id": "` + result.ProcessID + `"}`)
-	tools.ProcessStopHandler(session, stopParams)
+	tools.ProcessStopHandler(context.Background(), session, stopParams)
 }
 
 func TestExecuteBash_TimeoutActionKill(t *testing.T) {
@@ -240,7 +241,7 @@ func TestExecuteBash_TimeoutActionKill(t *testing.T) {
 	// timeout_action: "kill" should terminate the process
 	params := json.RawMessage(`{"command": "sleep 30", "task_timeout": 1, "timeout_action": "kill"}`)
 	start := time.Now()
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	elapsed := time.Since(start)
 
 	if err != nil {
@@ -266,7 +267,7 @@ func TestExecuteBash_TimeoutActionKillReturnsPartialOutput(t *testing.T) {
 	session := setupShellTestSession()
 	// Command produces output then sleeps → kill should capture partial output
 	params := json.RawMessage(`{"command": "echo partial_data && sleep 30", "task_timeout": 1, "timeout_action": "kill"}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -285,7 +286,7 @@ func TestProcessOutput(t *testing.T) {
 	session := setupShellTestSession()
 	// Start a background process that writes output after a short delay
 	params := json.RawMessage(`{"command": "echo started && sleep 0.5 && echo done", "run_in_background": true}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("failed to start background process: %v", err)
 	}
@@ -296,7 +297,7 @@ func TestProcessOutput(t *testing.T) {
 
 	// Poll with block:true, wait up to 5s
 	outputParams := json.RawMessage(`{"process_id": "` + bgResult.ProcessID + `", "block": true, "timeout": 5000}`)
-	outRes, err := tools.ProcessOutputHandler(session, outputParams)
+	outRes, err := tools.ProcessOutputHandler(context.Background(), session, outputParams)
 	if err != nil {
 		t.Fatalf("process_output failed: %v", err)
 	}
@@ -321,7 +322,7 @@ func TestProcessStop(t *testing.T) {
 	session := setupShellTestSession()
 	// Start a long-running background process
 	params := json.RawMessage(`{"command": "sleep 30", "run_in_background": true}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("failed to start background process: %v", err)
 	}
@@ -332,7 +333,7 @@ func TestProcessStop(t *testing.T) {
 
 	// Stop the process
 	stopParams := json.RawMessage(`{"process_id": "` + bgResult.ProcessID + `"}`)
-	stopRes, err := tools.ProcessStopHandler(session, stopParams)
+	stopRes, err := tools.ProcessStopHandler(context.Background(), session, stopParams)
 	if err != nil {
 		t.Fatalf("process_stop failed: %v", err)
 	}
@@ -356,7 +357,7 @@ func TestProcessStop(t *testing.T) {
 func TestProcessOutput_NotFound(t *testing.T) {
 	session := setupShellTestSession()
 	outputParams := json.RawMessage(`{"process_id": "proc_nonexistent"}`)
-	_, err := tools.ProcessOutputHandler(session, outputParams)
+	_, err := tools.ProcessOutputHandler(context.Background(), session, outputParams)
 	if err == nil {
 		t.Fatal("expected error for unknown process_id")
 	}
@@ -376,7 +377,7 @@ func TestProcessList(t *testing.T) {
 
 	// Start: no running processes
 	listParams := json.RawMessage(`{}`)
-	res, err := tools.ProcessListHandler(session, listParams)
+	res, err := tools.ProcessListHandler(context.Background(), session, listParams)
 	if err != nil {
 		t.Fatalf("process_list failed: %v", err)
 	}
@@ -388,21 +389,21 @@ func TestProcessList(t *testing.T) {
 
 	// Start two background processes
 	params1 := json.RawMessage(`{"command": "sleep 10", "run_in_background": true}`)
-	res1, err := tools.ExecuteBashHandler(session, params1)
+	res1, err := tools.ExecuteBashHandler(context.Background(), session, params1)
 	if err != nil {
 		t.Fatalf("failed to start process 1: %v", err)
 	}
 	bg1 := res1.(tools.BashBackgroundResult)
 
 	params2 := json.RawMessage(`{"command": "sleep 20", "run_in_background": true}`)
-	res2, err := tools.ExecuteBashHandler(session, params2)
+	res2, err := tools.ExecuteBashHandler(context.Background(), session, params2)
 	if err != nil {
 		t.Fatalf("failed to start process 2: %v", err)
 	}
 	bg2 := res2.(tools.BashBackgroundResult)
 
 	// List should now show 2 running processes
-	res, err = tools.ProcessListHandler(session, listParams)
+	res, err = tools.ProcessListHandler(context.Background(), session, listParams)
 	if err != nil {
 		t.Fatalf("process_list failed: %v", err)
 	}
@@ -442,7 +443,7 @@ func TestProcessList(t *testing.T) {
 
 	// Stop one process
 	stopParams := json.RawMessage(`{"process_id": "` + bg1.ProcessID + `"}`)
-	_, stopErr := tools.ProcessStopHandler(session, stopParams)
+	_, stopErr := tools.ProcessStopHandler(context.Background(), session, stopParams)
 	if stopErr != nil && runtime.GOOS != "windows" {
 		t.Fatalf("process_stop failed: %v", stopErr)
 	}
@@ -458,7 +459,7 @@ func TestProcessList(t *testing.T) {
 	}
 
 	// List should now show initialCount + 1 running process (or +2 on Windows due to MSYS pipe leak)
-	res, err = tools.ProcessListHandler(session, listParams)
+	res, err = tools.ProcessListHandler(context.Background(), session, listParams)
 	if err != nil {
 		t.Fatalf("process_list failed: %v", err)
 	}
@@ -476,5 +477,5 @@ func TestProcessList(t *testing.T) {
 
 	// Clean up remaining process
 	stopParams = json.RawMessage(`{"process_id": "` + bg2.ProcessID + `"}`)
-	tools.ProcessStopHandler(session, stopParams)
+	tools.ProcessStopHandler(context.Background(), session, stopParams)
 }

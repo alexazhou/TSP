@@ -90,7 +90,7 @@ func TestLifecycle_ErrorResilience(t *testing.T) {
 	})
 
 	t.Run("L5_malformed_json_and_invalid_params", func(t *testing.T) {
-		resp, err := s.callRawLine([]byte(`{"id":"bad","method":`))
+		resp, err := s.callRawLine([]byte(`{"operation_id":"bad","method":`))
 		if err != nil {
 			t.Fatalf("transport error on malformed json: %v", err)
 		}

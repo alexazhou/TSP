@@ -1,7 +1,7 @@
 """TSP 协议类型 + LLM Adapter 中间类型"""
 
 from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List, Optional, Union, Union
+from typing import Any, Dict, List, Optional, Union
 import json
 
 
@@ -11,7 +11,7 @@ import json
 
 @dataclass
 class TSPRequest:
-    id: str
+    operation_id: str
     method: str
     input: Any
     tool: Optional[str] = None
@@ -20,7 +20,7 @@ class TSPRequest:
         input_data = self.input
         if hasattr(input_data, "__dataclass_fields__"):
             input_data = asdict(input_data)
-        d = {"id": self.id, "method": self.method, "input": input_data}
+        d = {"operation_id": self.operation_id, "method": self.method, "input": input_data}
         if self.tool:
             d["tool"] = self.tool
         return d
@@ -28,8 +28,8 @@ class TSPRequest:
 
 @dataclass
 class TSPResponse:
-    id: Optional[str]
-    type: str  # "result" | "error"
+    operation_id: Optional[str]
+    type: str  # "result" | "error" | "accepted"
     result: Any = None
     code: Optional[str] = None
     error: Optional[Union[str, Dict[str, Any]]] = None
@@ -37,7 +37,7 @@ class TSPResponse:
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "TSPResponse":
         return cls(
-            id=d.get("id"),
+            operation_id=d.get("operation_id"),
             type=d.get("type", "result"),
             result=d.get("result"),
             code=d.get("code"),
@@ -132,6 +132,7 @@ class TSPEvent:
 # ── TSP 预定义错误码 ──
 TSP_ERROR_STDOUT_CLOSED = "tsp/stdout-closed"
 TSP_ERROR_CONNECTION_CLOSED = "tsp/connection-closed"
+TSP_ERROR_OPERATION_CANCELLED = "operation/cancelled"
 
 
 class TSPException(Exception):

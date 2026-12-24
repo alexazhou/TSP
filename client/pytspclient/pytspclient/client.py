@@ -144,19 +144,26 @@ class TSPClient:
                         event = TSPEvent.from_dict(data)
                         for handler in self.event_handlers:
                             handler(event)
+                    elif msg_type == "accepted":
+                        # Intermediate ack: keep waiting for final result/error.
+                        op_id = data.get("operation_id")
+                        if op_id is None:
+                            logger.error(f"Received accepted without operation_id: {data}")
+                        elif str(op_id) not in self.in_flight:
+                            logger.warning(f"Received accepted for unknown operation_id: {op_id}")
                     else:
                         resp = TSPResponse.from_dict(data)
-                        if resp.id is None:
-                            logger.error(f"Received response without ID: {data}")
+                        if resp.operation_id is None:
+                            logger.error(f"Received response without operation_id: {data}")
                             continue
 
-                        resp_id = str(resp.id)
+                        resp_id = str(resp.operation_id)
                         if resp_id in self.in_flight:
                             future = self.in_flight.pop(resp_id)
                             if not future.done():
                                 future.set_result(resp)
                         else:
-                            logger.warning(f"Received response for unknown request ID: {resp_id}")
+                            logger.warning(f"Received response for unknown operation_id: {resp_id}")
 
                 except json.JSONDecodeError:
                     logger.error(f"Failed to decode message: {line}")
@@ -183,7 +190,7 @@ class TSPClient:
             raise RuntimeError("Client not connected")
 
         req_id = str(uuid.uuid4())
-        req = TSPRequest(id=req_id, method=method, input=input_params, tool=tool)
+        req = TSPRequest(operation_id=req_id, method=method, input=input_params, tool=tool)
 
         loop = asyncio.get_running_loop()
         future = loop.create_future()
@@ -249,6 +256,10 @@ class TSPClient:
             logger.warning(f"TSP shutdown failed: {e}")
         finally:
             await self.disconnect()
+
+    async def cancel(self, target_operation_id: str) -> Dict[str, Any]:
+        """Cancel an in-flight tool operation by its operation_id."""
+        return await self.request("cancel", {"target_operation_id": target_operation_id})
 
     def add_event_handler(self, handler: Callable[[TSPEvent], None]):
         self.event_handlers.append(handler)

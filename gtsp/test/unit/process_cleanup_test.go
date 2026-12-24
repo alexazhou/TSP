@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"gTSP/src/pal"
@@ -16,7 +17,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 	session := setupShellTestSession()
 
 	start := time.Now()
-	res, err := tools.ExecuteBashHandler(session, json.RawMessage(`{
+	res, err := tools.ExecuteBashHandler(context.Background(), session, json.RawMessage(`{
 		"command": "sleep 30 >/dev/null 2>&1 & echo spawned",
 		"task_timeout": 10
 	}`))
@@ -36,7 +37,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 		t.Fatal("expected non-empty process_id for surviving descendant")
 	}
 	t.Cleanup(func() {
-		_, _ = tools.ProcessStopHandler(session, json.RawMessage(`{"process_id":"`+result.ProcessID+`"}`))
+		_, _ = tools.ProcessStopHandler(context.Background(), session, json.RawMessage(`{"process_id":"`+result.ProcessID+`"}`))
 	})
 
 	if result.LeftoverProcesses == nil || result.LeftoverProcesses.Alive < 1 {
@@ -50,7 +51,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 	}
 
 	// Verify process_list shows status="leftover"
-	listRes, err := tools.ProcessListHandler(session, json.RawMessage(`{}`))
+	listRes, err := tools.ProcessListHandler(context.Background(), session, json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("ProcessListHandler failed: %v", err)
 	}
@@ -69,7 +70,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 	}
 
 	// Verify process_output reports running=true and leftover_processes
-	outRes, err := tools.ProcessOutputHandler(session, json.RawMessage(`{"process_id":"`+result.ProcessID+`","block":false}`))
+	outRes, err := tools.ProcessOutputHandler(context.Background(), session, json.RawMessage(`{"process_id":"`+result.ProcessID+`","block":false}`))
 	if err != nil {
 		t.Fatalf("ProcessOutputHandler failed: %v", err)
 	}
@@ -86,7 +87,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 
 	// Verify process_output block=true waits instead of returning immediately
 	blockStart := time.Now()
-	_, err = tools.ProcessOutputHandler(session, json.RawMessage(`{"process_id":"`+result.ProcessID+`","block":true,"timeout":250}`))
+	_, err = tools.ProcessOutputHandler(context.Background(), session, json.RawMessage(`{"process_id":"`+result.ProcessID+`","block":true,"timeout":250}`))
 	if err != nil {
 		t.Fatalf("ProcessOutputHandler(block=true) failed: %v", err)
 	}
@@ -95,7 +96,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 	}
 
 	// Verify process_stop terminates the surviving descendant even though main shell is done
-	stopRes, err := tools.ProcessStopHandler(session, json.RawMessage(`{"process_id":"`+result.ProcessID+`"}`))
+	stopRes, err := tools.ProcessStopHandler(context.Background(), session, json.RawMessage(`{"process_id":"`+result.ProcessID+`"}`))
 	if err != nil {
 		t.Fatalf("ProcessStopHandler failed: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 	}
 
 	// After stop, process_output should report running=false
-	outAfter, err := tools.ProcessOutputHandler(session, json.RawMessage(`{"process_id":"`+result.ProcessID+`","block":false}`))
+	outAfter, err := tools.ProcessOutputHandler(context.Background(), session, json.RawMessage(`{"process_id":"`+result.ProcessID+`","block":false}`))
 	if err != nil {
 		t.Fatalf("ProcessOutputHandler after stop failed: %v", err)
 	}
@@ -119,7 +120,7 @@ func TestSyncOutputCompletenessNearPipeBuffer(t *testing.T) {
 	session := setupShellTestSession()
 
 	for i := 0; i < 5; i++ {
-		res, err := tools.ExecuteBashHandler(session, json.RawMessage(`{
+		res, err := tools.ExecuteBashHandler(context.Background(), session, json.RawMessage(`{
 			"command": "awk 'BEGIN{for(i=0;i<2000;i++) printf \"line-%04d\\n\", i; printf \"END_MARKER\\n\"}'"
 		}`))
 		if err != nil {

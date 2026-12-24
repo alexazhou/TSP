@@ -10,6 +10,7 @@ package unit_test
 // 字符的后半截」永久丢掉，且因为 overflow 未置位，marker 文案与实际原因不符。
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -34,7 +35,7 @@ func TestInvalidUTF8StreamHeadIsNotDropped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := tools.ExecuteBashHandler(session, req)
+		raw, err := tools.ExecuteBashHandler(context.Background(), session, req)
 		if err != nil {
 			t.Fatalf("ExecuteBashHandler failed: %v", err)
 		}

@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"context"
 	"bufio"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,27 @@ import (
 	"gTSP/src/api"
 	"gTSP/src/tools"
 )
+
+func readFinalLine(t *testing.T, out *bufio.Reader) []byte {
+	t.Helper()
+	for {
+		line, err := out.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read response failed: %v", err)
+		}
+		var peek struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &peek); err != nil {
+			t.Fatalf("bad json: %v (%q)", err, string(line))
+		}
+		if peek.Type == "accepted" || peek.Type == "event" {
+			continue
+		}
+		return line
+	}
+}
+
 
 // testSession 返回一个已初始化的 session，便于直接调用 tool。
 func testSession() api.Session {
@@ -92,7 +114,7 @@ func TestStdioAcceptsRequestLargerThan64KB(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dispatcher := api.NewDispatcher()
-			dispatcher.Register("big_echo", func(s api.Session, params json.RawMessage) (interface{}, error) {
+			dispatcher.Register("big_echo", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 				var p struct {
 					Content string `json:"content"`
 				}
@@ -107,7 +129,7 @@ func TestStdioAcceptsRequestLargerThan64KB(t *testing.T) {
 			inW, out, done := runStdioSession(t, dispatcher, session)
 			defer inW.Close()
 
-			initReq := []byte(`{"id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`)
+			initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`)
 			if err := sendLine(inW, initReq); err != nil {
 				t.Fatalf("写入 initialize 失败: %v", err)
 			}
@@ -115,8 +137,7 @@ func TestStdioAcceptsRequestLargerThan64KB(t *testing.T) {
 				t.Fatalf("读取 initialize 响应失败: %v", err)
 			}
 
-			payload, _ := json.Marshal(map[string]interface{}{
-				"id":     "1",
+			payload, _ := json.Marshal(map[string]interface{}{"operation_id":     "1",
 				"method": "tool",
 				"tool":   "big_echo",
 				"input":  map[string]string{"content": strings.Repeat("a", tc.contentBytes)},
@@ -128,10 +149,7 @@ func TestStdioAcceptsRequestLargerThan64KB(t *testing.T) {
 				t.Fatalf("写入 %d 字节请求行失败（说明读端已退出）: %v", len(payload)+1, err)
 			}
 
-			line, err := out.ReadBytes('\n')
-			if err != nil {
-				t.Fatalf("读取 %d 字节请求的响应失败（读端已关闭 = 进程退出）: %v", len(payload)+1, err)
-			}
+			line := readFinalLine(t, out)
 			var resp api.Response
 			if err := json.Unmarshal(line, &resp); err != nil {
 				t.Fatalf("响应不是合法 JSON: %v (%q)", err, string(line))
@@ -162,7 +180,7 @@ func TestStdioAcceptsRequestLargerThan64KB(t *testing.T) {
 func TestStdioRejectsRequestLargerThanConfiguredMax(t *testing.T) {
 	dispatcher := api.NewDispatcher()
 	called := false
-	dispatcher.Register("noop", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	dispatcher.Register("noop", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		called = true
 		return map[string]bool{"ok": true}, nil
 	})
@@ -171,7 +189,7 @@ func TestStdioRejectsRequestLargerThanConfiguredMax(t *testing.T) {
 	inW, out, done := runStdioSession(t, dispatcher, session)
 	defer inW.Close()
 
-	initReq := []byte(`{"id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`)
+	initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`)
 	if err := sendLine(inW, initReq); err != nil {
 		t.Fatalf("写入 initialize 失败: %v", err)
 	}
@@ -180,7 +198,7 @@ func TestStdioRejectsRequestLargerThanConfiguredMax(t *testing.T) {
 	}
 
 	// 超过 10MB 上限
-	huge := fmt.Sprintf(`{"id":"1","method":"tool","tool":"noop","input":{"pad":"%s"}}`,
+	huge := fmt.Sprintf(`{"operation_id":"1","method":"tool","tool":"noop","input":{"pad":"%s"}}`,
 		strings.Repeat("a", 11*1024*1024))
 	// 读端在超限后会立即停止读取，同步写 11MB 会永久阻塞，故异步写。
 	go func() {
@@ -221,7 +239,7 @@ func TestServeStdioKillsBackgroundProcessesOnEOF(t *testing.T) {
 
 	inW, out, done := runStdioSession(t, dispatcher, session)
 
-	initReq := []byte(`{"id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`)
+	initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`)
 	if err := sendLine(inW, initReq); err != nil {
 		t.Fatalf("写入 initialize 失败: %v", err)
 	}
@@ -233,20 +251,17 @@ func TestServeStdioKillsBackgroundProcessesOnEOF(t *testing.T) {
 	// PID 落盘，事后能精确确认孙辈是否也被清掉，而不仅仅是父进程退了没有。
 	probe := fmt.Sprintf(backgroundChildProbe, jsonQuote(pidFile))
 	bgReq := []byte(fmt.Sprintf(
-		`{"id":"1","method":"tool","tool":"execute_bash","input":{"command":%s,"run_in_background":true}}`,
+		`{"operation_id":"1","method":"tool","tool":"execute_bash","input":{"command":%s,"run_in_background":true}}`,
 		jsonQuote(probe)))
 	if err := sendLine(inW, bgReq); err != nil {
 		t.Fatalf("写入 execute_bash 失败: %v", err)
 	}
-	line, err := out.ReadBytes('\n')
-	if err != nil {
-		t.Fatalf("读取 execute_bash 响应失败: %v", err)
-	}
+	line := readFinalLine(t, out)
 	var resp api.Response
 	if err := json.Unmarshal(line, &resp); err != nil {
 		t.Fatalf("响应不是合法 JSON: %v", err)
 	}
-	result, ok := resp.Result.(map[string]interface{})
+result, ok := resp.Result.(map[string]interface{})
 	if !ok {
 		t.Fatalf("期望 background 结果，实际 %T（%s）", resp.Result, string(line))
 	}

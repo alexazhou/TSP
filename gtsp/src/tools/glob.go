@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"github.com/bmatcuk/doublestar/v4"
@@ -50,7 +51,7 @@ var GlobSchema = api.ToolDefinition{
 }
 
 // GlobHandler implements path matching
-func GlobHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func GlobHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p GlobParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
@@ -82,6 +83,10 @@ func GlobHandler(session api.Session, params json.RawMessage) (interface{}, erro
 		opts = append(opts, doublestar.WithCaseInsensitive())
 	}
 
+	if ctx.Err() != nil {
+		return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
+	}
+
 	matches, err := doublestar.FilepathGlob(searchPattern, opts...)
 	if err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid glob pattern: %v", err)
@@ -106,6 +111,9 @@ func GlobHandler(session api.Session, params json.RawMessage) (interface{}, erro
 	// 符号链接等情形下字符串裁剪都会算错，`Rel` 会做规范化和清理。
 	relative := make([]string, 0, len(matches))
 	for _, match := range matches {
+		if ctx.Err() != nil {
+			return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
+		}
 		rel, relErr := filepath.Rel(absSearchDir, match)
 		if relErr != nil {
 			// 退化：跨盘符（Windows）等无法求相对路径时保留原样，宁可给绝对

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"os"
@@ -88,7 +89,7 @@ var ListDirSchema = api.ToolDefinition{
 }
 
 // ListDirHandler implements list_dir with recursion and metadata
-func ListDirHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func ListDirHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ListDirParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
@@ -125,12 +126,19 @@ func ListDirHandler(session api.Session, params json.RawMessage) (interface{}, e
 		limit = defaultListDirLimit
 	}
 
-	err := walkDir(p.Path, p.Path, 0, maxDepth, limit, p.IgnorePatterns, &result.Items)
+	err := walkDir(ctx, p.Path, p.Path, 0, maxDepth, limit, p.IgnorePatterns, &result.Items)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
+		}
 		if os.IsNotExist(err) {
 			return nil, typedErr(api.ErrNotFound, "directory not found: %s", p.Path)
 		}
 		return nil, classifiedErr(err, "error accessing directory: %v", err)
+	}
+
+	if ctx.Err() != nil {
+		return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
 	}
 
 	if len(result.Items) == limit {
@@ -140,7 +148,7 @@ func ListDirHandler(session api.Session, params json.RawMessage) (interface{}, e
 	return result, nil
 }
 
-func walkDir(root, current string, currentDepth, maxDepth, limit int, ignorePatterns []string, items *[]FileInfo) error {
+func walkDir(ctx context.Context, root, current string, currentDepth, maxDepth, limit int, ignorePatterns []string, items *[]FileInfo) error {
 	if len(*items) >= limit {
 		return nil
 	}
@@ -151,6 +159,9 @@ func walkDir(root, current string, currentDepth, maxDepth, limit int, ignorePatt
 	}
 
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if len(*items) >= limit {
 			return nil
 		}
@@ -198,7 +209,10 @@ func walkDir(root, current string, currentDepth, maxDepth, limit int, ignorePatt
 		})
 
 		if entry.IsDir() && currentDepth < maxDepth {
-			_ = walkDir(root, filepath.Join(current, entry.Name()), currentDepth+1, maxDepth, limit, ignorePatterns, items)
+			// Subdirectory read errors stay ignored, as before; only cancellation propagates.
+			if err := walkDir(ctx, root, filepath.Join(current, entry.Name()), currentDepth+1, maxDepth, limit, ignorePatterns, items); err != nil && ctx.Err() != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -131,7 +132,7 @@ func truncateLineRunes(line []byte, maxRunes int) ([]byte, bool) {
 }
 
 // ReadFileHandler implements read_file with line-based slicing and safety protections
-func ReadFileHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func ReadFileHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ReadFileParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)

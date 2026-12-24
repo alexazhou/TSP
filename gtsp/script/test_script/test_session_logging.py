@@ -55,7 +55,7 @@ def test_session_creation():
     )
     
     # Initialize session 1
-    init1 = json.dumps({"id": "1", "method": "initialize", "input": {"protocolVersion": "0.3"}})
+    init1 = json.dumps({"operation_id": "1", "method": "initialize", "input": {"protocolVersion": "0.4"}})
     proc1.stdin.write((init1 + "\n").encode())
     proc1.stdin.flush()
     time.sleep(0.3)
@@ -71,7 +71,7 @@ def test_session_creation():
     )
     
     # Initialize session 2
-    init2 = json.dumps({"id": "2", "method": "initialize", "input": {"protocolVersion": "0.3"}})
+    init2 = json.dumps({"operation_id": "2", "method": "initialize", "input": {"protocolVersion": "0.4"}})
     proc2.stdin.write((init2 + "\n").encode())
     proc2.stdin.flush()
     time.sleep(0.3)
@@ -85,7 +85,7 @@ def test_session_creation():
     
     # Clean up
     try:
-        shutdown = json.dumps({"id": "99", "method": "shutdown", "input": {}})
+        shutdown = json.dumps({"operation_id": "99", "method": "shutdown", "input": {}})
         proc1.stdin.write((shutdown + "\n").encode())
         proc1.stdin.flush()
         proc2.stdin.write((shutdown + "\n").encode())
@@ -122,7 +122,7 @@ def test_log_isolation():
         cwd=PROJECT_DIR
     )
     
-    init1 = json.dumps({"id": "A1", "method": "initialize", "input": {"protocolVersion": "0.3"}})
+    init1 = json.dumps({"operation_id": "A1", "method": "initialize", "input": {"protocolVersion": "0.4"}})
     proc1.stdin.write((init1 + "\n").encode())
     proc1.stdin.flush()
     time.sleep(0.3)
@@ -137,7 +137,7 @@ def test_log_isolation():
         cwd=PROJECT_DIR
     )
     
-    init2 = json.dumps({"id": "B1", "method": "initialize", "input": {"protocolVersion": "0.3"}})
+    init2 = json.dumps({"operation_id": "B1", "method": "initialize", "input": {"protocolVersion": "0.4"}})
     proc2.stdin.write((init2 + "\n").encode())
     proc2.stdin.flush()
     time.sleep(0.3)
@@ -147,7 +147,7 @@ def test_log_isolation():
     
     # Clean up sessions
     try:
-        shutdown = json.dumps({"id": "99", "method": "shutdown", "input": {}})
+        shutdown = json.dumps({"operation_id": "99", "method": "shutdown", "input": {}})
         proc1.stdin.write((shutdown + "\n").encode())
         proc1.stdin.flush()
         proc2.stdin.write((shutdown + "\n").encode())

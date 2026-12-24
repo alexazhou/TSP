@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
@@ -167,7 +168,7 @@ func readStream(buf *api.ProcBuffer, offset *int64, tailLines int, hasTail bool)
 	}
 }
 
-func ProcessOutputHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func ProcessOutputHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p processOutputParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, invalidProcessOutputParams("invalid params: %v", err)

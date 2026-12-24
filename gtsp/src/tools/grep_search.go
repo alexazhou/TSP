@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"bufio"
 	"encoding/json"
 	"gTSP/src/api"
@@ -110,7 +111,7 @@ var defaultSkipExts = map[string]bool{
 	".mp3": true, ".mp4": true, ".mov": true, ".avi": true,
 }
 
-func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func GrepSearchHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p GrepSearchParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)
@@ -169,6 +170,9 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 	count := 0
 
 	err = filepath.Walk(searchDir, func(path string, info os.FileInfo, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || info.IsDir() {
 			if info != nil && defaultSkipDirs[info.Name()] {
 				return filepath.SkipDir
@@ -227,7 +231,13 @@ func GrepSearchHandler(session api.Session, params json.RawMessage) (interface{}
 		return nil
 	})
 
-	return result, err
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
+		}
+		return nil, err
+	}
+	return result, nil
 }
 
 // validateGlobPattern checks that pattern is valid doublestar syntax (normalized to '/').

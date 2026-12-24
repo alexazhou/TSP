@@ -1,6 +1,6 @@
 # TSP 协议
 
-**版本:** 0.3  |  **状态:** Draft
+**版本:** 0.4  |  **状态:** Draft
 
 ---
 
@@ -13,8 +13,10 @@
    - 2.3 [消息帧](#23-消息帧)
    - 2.4 [请求](#24-请求)
    - 2.5 [响应](#25-响应)
+   - 2.5.1 [已接受（Accepted）](#251-已接受accepted)
    - 2.6 [错误响应](#26-错误响应)
    - 2.7 [事件](#27-事件)
+   - 2.8 [取消（Cancel）](#28-取消cancel)
 3. [生命周期](#3-生命周期)
    - 3.1 [初始化](#31-初始化)
    - 3.2 [沙箱配置](#32-沙箱配置) *(可选)*
@@ -97,11 +99,10 @@ Authorization: Bearer <token>
 对于无法设置自定义 HTTP 头的环境（如浏览器 `WebSocket` API），在 `initialize` 请求的 `input.auth.token` 字段传递 token。
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "auth": {"token": "<token>"},
         "clientInfo": {"name": "browser-agent"}
     }
@@ -137,13 +138,13 @@ Authorization: Bearer <token>
 
 | 字段 | 类型 | 必须 | 描述 |
 |---|---|---|---|
-| `id` | string | 是 | 唯一标识符。在响应中回显以关联。 |
-| `method` | string | 是 | `"initialize"`、`"sandbox"` *(可选)*、`"tool"` 或 `"shutdown"`。 |
+| `operation_id` | string | 是 | 唯一标识符。在响应中回显以关联。 |
+| `method` | string | 是 | `"initialize"`、`"sandbox"` *(可选)*、`"tool"`、`"cancel"` 或 `"shutdown"`。 |
 | `tool` | string | 当 `method="tool"` | 要调用的工具名称（如 `"read_file"`）。 |
 | `input` | object | 是 | 请求特定参数。结构取决于 `method` 和 `tool`。 |
 
 ```json
-{"id":"req-1","method":"tool","tool":"read_file","input":{"file_path":"src/main.go"}}
+{"operation_id":"req-1","method":"tool","tool":"read_file","input":{"file_path":"src/main.go"}}
 ```
 
 ### 2.5 响应
@@ -152,14 +153,37 @@ Authorization: Bearer <token>
 
 | 字段 | 类型 | 描述 |
 |---|---|---|
-| `id` | string | 回显原始请求的 `id`。 |
+| `operation_id` | string | 回显原始请求的 `id`。 |
 | `type` | `"result"` | 成功响应总是 `"result"`。 |
 | `result` | object | 工具输出。结构取决于工具，可包含保留的 `__extend` 对象（见下文）。 |
 
 **保留扩展字段（`result.__extend`）：** 工具结果可包含可选的 `__extend` 对象，用于携带面向宿主程序或 UI 渲染的扩展元数据（例如 `edit` 返回的 unified `diff`）。面向 LLM 的客户端适配器在将 `result` 转发给模型前应当剥离 `__extend`，避免占用模型上下文。
 
 ```json
-{"id":"req-1","type":"result","result":{"content":"package main\n...","total_lines":171}}
+{"operation_id":"req-1","type":"result","result":{"content":"package main\n...","total_lines":171}}
+```
+
+### 2.5.1 已接受（Accepted）
+
+在 `tool` 请求通过开始执行前的全部校验（已初始化、工具存在、已授权、参数校验）之后、工具 handler 运行之前，由服务端发送。生命周期方法（`initialize`、`sandbox`、`shutdown`、`cancel`）**不会**发送 `accepted`。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `operation_id` | string | 回显请求中的 `operation_id`。 |
+| `type` | `"accepted"` | 固定为 `"accepted"`。 |
+
+```json
+{"operation_id":"req-1","type":"accepted"}
+```
+
+客户端必须把 `accepted` 当作中间确认，而不是最终结果。同一个 `operation_id` 之后还会收到恰好一条最终的 `result` 或 `error`。开始执行前就失败的请求直接返回 `error`，**不**发送 `accepted`。
+
+典型流程：
+
+```text
+↓ {"operation_id":"req-1","method":"tool","tool":"grep_search","input":{"pattern":"TODO","dir_path":"."}}
+↑ {"operation_id":"req-1","type":"accepted"}
+↑ {"operation_id":"req-1","type":"result","result":{"matches":[]}}
 ```
 
 ### 2.6 错误响应
@@ -168,13 +192,13 @@ Authorization: Bearer <token>
 
 | 字段 | 类型 | 描述 |
 |---|---|---|
-| `id` | string \| null | 回显请求 `id`。如果请求无法解析则为 `null`。 |
+| `operation_id` | string \| null | 回显请求 `id`。如果请求无法解析则为 `null`。 |
 | `type` | `"error"` | 总是 `"error"`。 |
 | `code` | ErrorCode | 机器可读的错误码。见 [§6 错误码](#6-错误码)。 |
 | `error` | string \| object | 人类可读的描述，或复杂错误的结构化详情。 |
 
 ```json
-{"id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go"}
+{"operation_id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go"}
 ```
 
 当 JSON 解析失败（`protocol/parse_error`）时，无法提取 `id`，设为 `null`。客户端必须通过 `code` 而非 `id` 识别这些响应。
@@ -191,6 +215,37 @@ Authorization: Bearer <token>
 
 ---
 
+### 2.8 取消（Cancel）
+
+`cancel` 方法用于取消已经 `accepted`、但尚未返回最终响应的进行中 `tool` 操作。
+
+**请求：**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `operation_id` | string | 是 | 本次 cancel 请求自身的关联 id。 |
+| `method` | `"cancel"` | 是 | |
+| `input.target_operation_id` | string | 是 | 要取消的那次 tool 调用的 `operation_id`。 |
+
+```json
+{"operation_id":"req-2","method":"cancel","input":{"target_operation_id":"req-1"}}
+```
+
+**响应：**
+
+- cancel 请求本身成功时返回 `type: "result"`，`result` 为空对象；目标不存在或不在执行中时返回 `error`（`resource/not_found`），参数非法时返回 `protocol/invalid_params`。
+- 被取消的那次 tool 调用最终返回 `error`，`code` 为 `"operation/cancelled"`。
+
+```text
+↓ {"operation_id":"req-1","method":"tool","tool":"grep_search","input":{"pattern":"TODO","dir_path":"."}}
+↑ {"operation_id":"req-1","type":"accepted"}
+↓ {"operation_id":"req-2","method":"cancel","input":{"target_operation_id":"req-1"}}
+↑ {"operation_id":"req-2","type":"result","result":{}}
+↑ {"operation_id":"req-1","type":"error","code":"operation/cancelled","error":"cancelled"}
+```
+
+取消在工具层是协作式的：`execute_bash`、`grep_search`、`glob`、`list_dir` 等会中止进行中的工作。已经返回但仍在后台运行的进程继续使用 `process_id` / `process_stop`，不改名。
+
 ## 3. 生命周期
 
 ### 3.1 初始化
@@ -206,7 +261,7 @@ Authorization: Bearer <token>
 
 | 字段 | 类型 | 必须 | 描述 |
 |---|---|---|---|
-| `protocolVersion` | string | 是 | 客户端支持的协议版本，如 `"0.3"`。 |
+| `protocolVersion` | string | 是 | 客户端支持的协议版本，如 `"0.4"`。 |
 | `clientInfo.name` | string | 否 | 客户端名称用于日志，如 `"my-agent"`。 |
 | `clientInfo.version` | string | 否 | 客户端版本字符串。 |
 | `auth.token` | string | 否 | 无法设置 HTTP 头时的 WebSocket 认证 token。见 §2.2。 |
@@ -296,7 +351,7 @@ Client                                          Server
 
 TSP 使用两阶段关闭，允许服务器清理资源（后台进程、临时文件、日志缓冲）。
 
-**阶段 1 — shutdown 请求：** 客户端发送 `{"id":"...","method":"shutdown","input":{}}`。服务器必须：
+**阶段 1 — shutdown 请求：** 客户端发送 `{"operation_id":"...","method":"shutdown","input":{}}`。服务器必须：
 1. 停止接受新请求（返回 `protocol/shutting_down`）。
 2. 等待所有进行中的请求完成。
 3. 终止所有长时间 `execute_bash` 调用创建的后台进程。
@@ -524,6 +579,7 @@ type ErrorCode =
     | "protocol/invalid_params"     // 工具特定参数验证失败
     | "protocol/not_initialized"    // 工具请求在 initialize 之前到达
     | "protocol/shutting_down"      // 请求在 shutdown 之后到达
+    | "operation/cancelled"         // tool 操作被 cancel 请求取消
 
     // 安全错误
     | "security/unauthorized"       // 缺失或无效的认证凭据
@@ -555,11 +611,11 @@ type ErrorCode =
 ### 请求
 
 ```typescript
-type Request = LifecycleRequest | ToolRequest;
+type Request = LifecycleRequest | ToolRequest | CancelRequest;
 
 interface BaseRequest {
-    id: string;
-    method: "initialize" | "sandbox" | "tool" | "shutdown";
+    operation_id: string;
+    method: "initialize" | "sandbox" | "tool" | "cancel" | "shutdown";
     input: object;
 }
 
@@ -571,19 +627,25 @@ interface ToolRequest extends BaseRequest {
     method: "tool";
     tool: string;
 }
+
+interface CancelRequest extends BaseRequest {
+    method: "cancel";
+    input: {
+        target_operation_id: string; // 要取消的那次 tool 调用的 operation_id
+    };
+}
 ```
 
 **示例 — 生命周期请求：**
 
 ```json
-{"id":"init-1","method":"initialize","input":{"protocolVersion":"0.3","clientInfo":{"name":"my-agent"}}}
+{"operation_id":"init-1","method":"initialize","input":{"protocolVersion":"0.4","clientInfo":{"name":"my-agent"}}}
 ```
 
 **示例 — 工具调用：**
 
 ```json
-{
-    "id": "req-42",
+{"operation_id": "req-42",
     "method": "tool",
     "tool": "read_file",
     "input": {
@@ -598,7 +660,7 @@ interface ToolRequest extends BaseRequest {
 
 ```typescript
 interface Response {
-    id: string;
+    operation_id: string;
     type: "result";
     result: object;
 }
@@ -607,8 +669,7 @@ interface Response {
 **示例：**
 
 ```json
-{
-    "id": "req-42",
+{"operation_id": "req-42",
     "type": "result",
     "result": {
         "file_path": "src/main.go",
@@ -620,11 +681,26 @@ interface Response {
 }
 ```
 
+### 已接受
+
+```typescript
+interface AcceptedResponse {
+    operation_id: string;
+    type: "accepted";
+}
+```
+
+**示例：**
+
+```json
+{"operation_id":"req-1","type":"accepted"}
+```
+
 ### 错误响应
 
 ```typescript
 interface ErrorResponse {
-    id: string | null;
+    operation_id: string | null;
     type: "error";
     code: ErrorCode;
     error: string | object;
@@ -634,8 +710,7 @@ interface ErrorResponse {
 **示例 — 安全错误：**
 
 ```json
-{
-    "id": "req-42",
+{"operation_id": "req-42",
     "type": "error",
     "code": "security/sandbox_denied",
     "error": "path \"../etc/passwd\" is outside of workdir \"/home/user/project\""
@@ -645,8 +720,7 @@ interface ErrorResponse {
 **示例 — 执行超时的结构化错误：**
 
 ```json
-{
-    "id": "req-10",
+{"operation_id": "req-10",
     "type": "error",
     "code": "exec/timeout",
     "error": {
@@ -661,8 +735,7 @@ interface ErrorResponse {
 **示例 — 解析错误（`id` 为 null）：**
 
 ```json
-{
-    "id": null,
+{"operation_id": null,
     "type": "error",
     "code": "protocol/parse_error",
     "error": "invalid JSON: unexpected end of JSON input"
@@ -767,11 +840,10 @@ interface SandboxResult {
 **示例 — 完整工具集：**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "clientInfo": {"name": "my-agent", "version": "1.0"}
     }
 }
@@ -780,11 +852,10 @@ interface SandboxResult {
 **示例 — 只读 Agent（排除写和执行工具）：**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "clientInfo": {"name": "code-reviewer"},
         "capabilities": {
             "tools": {"exclude": ["write_file", "edit", "execute_bash"]}
@@ -796,11 +867,10 @@ interface SandboxResult {
 **示例 — 显式白名单的最小 Agent：**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "capabilities": {
             "tools": {"include": ["read_file", "list_dir", "grep_search"]}
         }
@@ -811,11 +881,10 @@ interface SandboxResult {
 **示例 — 响应（服务器支持沙箱）：**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "type": "result",
     "result": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "serverInfo": {"name": "gTSP", "version": "v0.3.0"},
         "capabilities": {
             "tools": [
@@ -832,7 +901,7 @@ interface SandboxResult {
 **示例 — sandbox 请求（限制读取为 `/project/src`，写入为 `/project/out`）：**
 
 ```json
-{"id": "sb-1", "method": "sandbox", "input": {
+{"operation_id": "sb-1", "method": "sandbox", "input": {
     "read":  ["/project/src", "/project/docs"],
     "write": ["/project/out"]
 }}
@@ -841,7 +910,7 @@ interface SandboxResult {
 **示例 — sandbox 响应：**
 
 ```json
-{"id": "sb-1", "type": "result", "result": {
+{"operation_id": "sb-1", "type": "result", "result": {
     "workdir": "/project",
     "read":  ["/project/src", "/project/docs"],
     "write": ["/project/out"]
@@ -851,11 +920,10 @@ interface SandboxResult {
 **示例 — 版本不兼容错误：**
 
 ```json
-{
-    "id": "init-1",
+{"operation_id": "init-1",
     "type": "error",
     "code": "protocol/parse_error",
-    "error": "unsupported protocol version \"1.0\"; server supports \"0.3\""
+    "error": "unsupported protocol version \"1.0\"; server supports \"0.4\""
 }
 ```
 
@@ -864,13 +932,13 @@ interface SandboxResult {
 **请求：**
 
 ```json
-{"id":"shutdown-1","method":"shutdown","input":{}}
+{"operation_id":"shutdown-1","method":"shutdown","input":{}}
 ```
 
 **响应：**
 
 ```json
-{"id":"shutdown-1","type":"result","result":{}}
+{"operation_id":"shutdown-1","type":"result","result":{}}
 ```
 
 ### 工具定义

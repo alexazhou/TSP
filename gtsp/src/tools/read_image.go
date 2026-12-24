@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -115,7 +116,7 @@ func decodeImageDimensions(r io.Reader, format string) (int, int) {
 
 // ReadImageHandler implements read_image: reads an image file and returns
 // base64 content plus metadata for multimodal consumption on the host side.
-func ReadImageHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func ReadImageHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p ReadImageParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)

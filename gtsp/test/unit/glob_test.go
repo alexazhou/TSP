@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/tools"
 	"os"
@@ -74,7 +75,7 @@ func TestGlobHandler_DoubleStar(t *testing.T) {
 			}
 			paramBytes, _ := json.Marshal(params)
 
-			res, err := tools.GlobHandler(session, paramBytes)
+			res, err := tools.GlobHandler(context.Background(), session, paramBytes)
 			if err != nil {
 				t.Fatalf("GlobHandler error: %v", err)
 			}
@@ -137,7 +138,7 @@ func TestGlobHandler_RelativeToPathArgument(t *testing.T) {
 	call := func(t *testing.T, params tools.GlobParams) []string {
 		t.Helper()
 		raw, _ := json.Marshal(params)
-		res, err := tools.GlobHandler(session, raw)
+		res, err := tools.GlobHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("GlobHandler error: %v", err)
 		}

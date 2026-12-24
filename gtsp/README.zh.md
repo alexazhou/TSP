@@ -55,10 +55,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o gtsp-linux-am
 #### 交互示例 (stdin)
 向程序发送一个 JSON 请求（需换行）：
 ```json
-{"id": "1", "method": "initialize", "input": {"protocolVersion": "0.3"}}
+{"operation_id": "1", "method": "initialize", "input": {"protocolVersion": "0.4"}}
 ```
 
-### 工具集 (TSP v0.3)
+### 工具集 (TSP v0.4)
 
 | 方法名 | 说明 | 关键参数 | 特性 |
 | :--- | :--- | :--- | :--- |

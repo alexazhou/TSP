@@ -49,7 +49,7 @@ def test_websocket_sessions():
         
         for i in range(num_clients):
             ws = websocket.create_connection("ws://localhost:9876/tsp")
-            init = json.dumps({"id": str(i), "method": "initialize", "input": {"protocolVersion": "0.3"}})
+            init = json.dumps({"operation_id": str(i), "method": "initialize", "input": {"protocolVersion": "0.4"}})
             ws.send(init)
             response = ws.recv()
             print(f"  Client {i} initialized")
@@ -70,7 +70,7 @@ def test_websocket_sessions():
         # Clean up clients
         for ws in clients:
             try:
-                shutdown = json.dumps({"id": "99", "method": "shutdown", "input": {}})
+                shutdown = json.dumps({"operation_id": "99", "method": "shutdown", "input": {}})
                 ws.send(shutdown)
                 ws.recv()
             except:

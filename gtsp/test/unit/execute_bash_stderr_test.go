@@ -22,14 +22,18 @@ func TestDispatcher_ExecuteBashStderrOmittedWhenEmpty(t *testing.T) {
 	callRaw := func(tool, input string) (string, map[string]interface{}) {
 		t.Helper()
 		h.stdout.Reset()
-		request := fmt.Sprintf(`{"id":"1","method":"tool","tool":%q,"input":%s}`, tool, input)
+		request := fmt.Sprintf(`{"operation_id":"1","method":"tool","tool":%q,"input":%s}`, tool, input)
 		h.dispatcher.HandleRequest(h.session, h.client, []byte(request))
-		raw := string(h.stdout.Bytes())
-		if raw == "" {
+		if len(h.stdout.Bytes()) == 0 {
 			t.Fatalf("%s %s: no response written", tool, input)
 		}
+		finalMsg, err := lastProtocolMessage(h.stdout.Bytes())
+		if err != nil {
+			t.Fatalf("%s %s: %v", tool, input, err)
+		}
+		raw := string(finalMsg)
 		var envelope map[string]interface{}
-		if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		if err := json.Unmarshal(finalMsg, &envelope); err != nil {
 			t.Fatalf("%s %s: response is not JSON: %v (%s)", tool, input, err, raw)
 		}
 		result, _ := envelope["result"].(map[string]interface{})

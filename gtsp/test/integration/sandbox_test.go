@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"gTSP/src/tools"
@@ -69,7 +70,7 @@ func TestSandbox_ToolIntegration(t *testing.T) {
 
 	// Try to read a file outside the sandbox using the tool
 	params := json.RawMessage(`{"file_path": "/etc/passwd"}`)
-	_, err := tools.ReadFileHandler(session, params)
+	_, err := tools.ReadFileHandler(context.Background(), session, params)
 	if err == nil {
 		t.Error("Tool should have failed reading /etc/passwd due to sandbox")
 	} else if !strings.Contains(err.Error(), "security error") {
@@ -78,7 +79,7 @@ func TestSandbox_ToolIntegration(t *testing.T) {
 
 	// Try to write a file outside the sandbox
 	params = json.RawMessage(`{"file_path": "../malicious.txt", "content": "hack"}`)
-	_, err = tools.WriteFileHandler(session, params)
+	_, err = tools.WriteFileHandler(context.Background(), session, params)
 	if err == nil {
 		t.Error("Tool should have failed writing outside sandbox")
 	}
@@ -112,7 +113,7 @@ func TestSandbox_SessionRules(t *testing.T) {
 	os.WriteFile(filePath, []byte("hello"), 0644)
 
 	params := json.RawMessage(`{"file_path": "allowed_dir/test.txt"}`)
-	_, err := tools.ReadFileHandler(session, params)
+	_, err := tools.ReadFileHandler(context.Background(), session, params)
 	if err != nil {
 		t.Errorf("Expected access allowed to %s, got error: %v", filePath, err)
 	}
@@ -122,7 +123,7 @@ func TestSandbox_SessionRules(t *testing.T) {
 	os.WriteFile(deniedPath, []byte("secret"), 0644)
 
 	params = json.RawMessage(`{"file_path": "denied.txt"}`)
-	_, err = tools.ReadFileHandler(session, params)
+	_, err = tools.ReadFileHandler(context.Background(), session, params)
 	if err == nil {
 		t.Error("Expected access denied for denied.txt, but got nil")
 	} else if !strings.Contains(err.Error(), "denied") {

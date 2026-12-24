@@ -13,6 +13,7 @@ package unit_test
 //     —— 不搞「一律改码」凑数。
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -42,7 +43,7 @@ func newErrorCodeHarness(t *testing.T) *errorCodeHarness {
 		t.Fatalf("RegisterAll: %v", err)
 	}
 	h.session = setupTestSession(t.TempDir())
-	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"id":"init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"operation_id":"init","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	h.stdout.Reset()
 	return h
 }
@@ -52,7 +53,7 @@ func (h *errorCodeHarness) call(t *testing.T, tool, input string) (typ, code, me
 	t.Helper()
 
 	h.stdout.Reset()
-	request := fmt.Sprintf(`{"id":"1","method":"tool","tool":%q,"input":%s}`, tool, input)
+	request := fmt.Sprintf(`{"operation_id":"1","method":"tool","tool":%q,"input":%s}`, tool, input)
 	h.dispatcher.HandleRequest(h.session, h.client, []byte(request))
 
 	raw := append([]byte(nil), h.stdout.Bytes()...)
@@ -64,8 +65,12 @@ func (h *errorCodeHarness) call(t *testing.T, tool, input string) (typ, code, me
 		Code  string      `json:"code"`
 		Error interface{} `json:"error"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		t.Fatalf("%s %s: response is not JSON: %v (%s)", tool, input, err, raw)
+	final, err := lastProtocolMessage(raw)
+	if err != nil {
+		t.Fatalf("%s %s: %v", tool, input, err)
+	}
+	if err := json.Unmarshal(final, &envelope); err != nil {
+		t.Fatalf("%s %s: response is not JSON: %v (%s)", tool, input, err, final)
 	}
 	text, _ := envelope.Error.(string)
 	return envelope.Type, envelope.Code, text
@@ -267,7 +272,7 @@ func TestDispatcher_ExpectedStateErrorsCarryInvalidParams(t *testing.T) {
 // （真正的服务端异常）仍必须由 dispatcher 兜成 server/internal_error —— 防止「一律改码」。
 func TestDispatcher_UnexpectedErrorsStayInternal(t *testing.T) {
 	h := newErrorCodeHarness(t)
-	h.dispatcher.Register("boom", func(session api.Session, params json.RawMessage) (interface{}, error) {
+	h.dispatcher.Register("boom", func(_ context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 		return nil, fmt.Errorf("unexpected disk failure")
 	})
 	// initialize 只放行带 schema 的工具；这个无 schema 的测试 handler 手动放行。

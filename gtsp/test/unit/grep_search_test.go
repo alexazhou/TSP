@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"gTSP/src/api"
@@ -45,7 +46,7 @@ func TestGrepSearch_GlobPatterns(t *testing.T) {
 		p.Pattern = "preferredTeamId"
 		p.FixedStrings = true
 		raw, _ := json.Marshal(p)
-		res, err := tools.GrepSearchHandler(session, raw)
+		res, err := tools.GrepSearchHandler(context.Background(), session, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +181,7 @@ func TestGrepSearch_Context(t *testing.T) {
 			FixedStrings: true,
 			Context:      2,
 		})
-		res, err := tools.GrepSearchHandler(session, raw)
+		res, err := tools.GrepSearchHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -213,7 +214,7 @@ func TestGrepSearch_Context(t *testing.T) {
 			Context:           2,
 			MaxMatchesPerFile: 1,
 		})
-		res, err := tools.GrepSearchHandler(session, raw)
+		res, err := tools.GrepSearchHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -233,7 +234,7 @@ func TestGrepSearch_Context(t *testing.T) {
 			Pattern:      "MATCH",
 			FixedStrings: true,
 		})
-		res, err := tools.GrepSearchHandler(session, raw)
+		res, err := tools.GrepSearchHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -261,7 +262,7 @@ func TestListDir_IgnorePatternsGlob(t *testing.T) {
 			Path:           tmpDir,
 			IgnorePatterns: []string{"*.{ts,vue}"},
 		})
-		res, err := tools.ListDirHandler(session, raw)
+		res, err := tools.ListDirHandler(context.Background(), session, raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -276,7 +277,7 @@ func TestListDir_IgnorePatternsGlob(t *testing.T) {
 			Path:           tmpDir,
 			IgnorePatterns: []string{"["},
 		})
-		_, err := tools.ListDirHandler(session, raw)
+		_, err := tools.ListDirHandler(context.Background(), session, raw)
 		var tspErr *api.TSPError
 		if !errors.As(err, &tspErr) || tspErr.Code != api.ErrInvalidParams {
 			t.Fatalf("expected ErrInvalidParams, got %v", err)

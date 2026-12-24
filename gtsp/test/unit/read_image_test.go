@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -121,7 +122,7 @@ func writeFixture(t *testing.T, dir, name string, content []byte) string {
 func callReadImage(t *testing.T, session api.Session, path string) (tools.ReadImageResult, error) {
 	t.Helper()
 	params, _ := json.Marshal(tools.ReadImageParams{FilePath: path})
-	res, err := tools.ReadImageHandler(session, params)
+	res, err := tools.ReadImageHandler(context.Background(), session, params)
 	if err != nil {
 		return tools.ReadImageResult{}, err
 	}
@@ -366,7 +367,7 @@ func TestReadImageHandler_UnlimitedSize(t *testing.T) {
 func TestReadImageHandler_MissingFilePath(t *testing.T) {
 	session := setupTestSession(t.TempDir())
 	params, _ := json.Marshal(tools.ReadImageParams{})
-	_, err := tools.ReadImageHandler(session, params)
+	_, err := tools.ReadImageHandler(context.Background(), session, params)
 	if err == nil {
 		t.Fatal("expected error for missing file_path")
 	}
@@ -374,7 +375,7 @@ func TestReadImageHandler_MissingFilePath(t *testing.T) {
 
 func TestReadImageHandler_InvalidParams(t *testing.T) {
 	session := setupTestSession(t.TempDir())
-	_, err := tools.ReadImageHandler(session, json.RawMessage(`{"file_path": 123}`))
+	_, err := tools.ReadImageHandler(context.Background(), session, json.RawMessage(`{"file_path": 123}`))
 	if err == nil {
 		t.Fatal("expected error for invalid params")
 	}

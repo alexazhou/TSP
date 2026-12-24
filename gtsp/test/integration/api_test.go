@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"fmt"
+	"context"
 	"bytes"
 	"encoding/json"
 	"gTSP/src/api"
@@ -34,24 +36,28 @@ func TestDispatcher_sendResponse(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := api.NewSession()
 
-	dispatcher.Register("test", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	dispatcher.Register("test", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		return map[string]string{"status": "ok"}, nil
 	})
 
 	// Initialize first (synchronous call)
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset() // discard initialize response
 
 	// Now invoke the tool
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"123","method":"tool","tool":"test","input":{}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"123","method":"tool","tool":"test","input":{}}`))
 
 	var resp api.Response
-	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err = json.Unmarshal(finalMsg, &resp); err != nil {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 
-	if resp.ID != "123" {
-		t.Errorf("expected ID 123, got %q", resp.ID)
+	if resp.OperationID != "123" {
+		t.Errorf("expected ID 123, got %q", resp.OperationID)
 	}
 	if resp.Type != "result" {
 		t.Errorf("expected type 'result', got %q", resp.Type)
@@ -66,7 +72,7 @@ func TestDispatcher_Schemas(t *testing.T) {
 		InputSchema: map[string]interface{}{"type": "object"},
 	}
 
-	dispatcher.RegisterWithSchema("test_tool", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	dispatcher.RegisterWithSchema("test_tool", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		return nil, nil
 	}, schema)
 
@@ -85,14 +91,18 @@ func TestInitialize(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := api.NewSession()
 
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"1","method":"initialize","input":{"protocolVersion":"0.3","clientInfo":{"name":"test"}}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"initialize","input":{"protocolVersion":"0.4","clientInfo":{"name":"test"}}}`))
 
 	var resp api.Response
-	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err = json.Unmarshal(finalMsg, &resp); err != nil {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
-	if resp.ID != "1" {
-		t.Errorf("expected ID '1', got %q", resp.ID)
+	if resp.OperationID != "1" {
+		t.Errorf("expected ID '1', got %q", resp.OperationID)
 	}
 	if resp.Type != "result" {
 		t.Errorf("expected type 'result', got %q", resp.Type)
@@ -122,14 +132,18 @@ func TestShutdown(t *testing.T) {
 	session := api.NewSession()
 
 	// Initialize
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"1","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 
 	// Shutdown
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"2","method":"shutdown","input":{}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"2","method":"shutdown","input":{}}`))
 
 	var shutdownResp api.Response
-	if err := json.Unmarshal(stdout.Bytes(), &shutdownResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err = json.Unmarshal(finalMsg, &shutdownResp); err != nil {
 		t.Fatalf("failed to unmarshal shutdown response: %v", err)
 	}
 	if shutdownResp.Type != "result" {
@@ -138,13 +152,17 @@ func TestShutdown(t *testing.T) {
 	stdout.Reset()
 
 	// Subsequent tool request should return shutting_down error
-	dispatcher.Register("test", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	dispatcher.Register("test", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		return map[string]string{"ok": "yes"}, nil
 	})
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"3","method":"tool","tool":"test","input":{}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"3","method":"tool","tool":"test","input":{}}`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err = lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err = json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal error response: %v", err)
 	}
 	if errResp.Code != api.ErrShuttingDown {
@@ -158,14 +176,18 @@ func TestNotInitialized(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := api.NewSession()
 
-	dispatcher.Register("test", func(s api.Session, params json.RawMessage) (interface{}, error) {
+	dispatcher.Register("test", func(_ context.Context, s api.Session, params json.RawMessage) (interface{}, error) {
 		return map[string]string{"ok": "yes"}, nil
 	})
 
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"test","input":{}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"test","input":{}}`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err = json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 	if errResp.Code != api.ErrNotInitialized {
@@ -182,11 +204,15 @@ func TestParseError(t *testing.T) {
 	dispatcher.HandleRequest(session, client, []byte(`not valid json`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err = json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
-	if errResp.ID != nil {
-		t.Errorf("expected null id for parse error, got %v", *errResp.ID)
+	if errResp.OperationID != nil {
+		t.Errorf("expected null id for parse error, got %v", *errResp.OperationID)
 	}
 	if errResp.Code != api.ErrParseError {
 		t.Errorf("expected %q, got %q", api.ErrParseError, errResp.Code)
@@ -200,13 +226,17 @@ func TestToolNotFound(t *testing.T) {
 	session := api.NewSession()
 
 	// Initialize first
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 
-	dispatcher.HandleRequest(session, client, []byte(`{"id":"1","method":"tool","tool":"nonexistent","input":{}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"nonexistent","input":{}}`))
 
 	var errResp api.ErrorResponse
-	if err := json.Unmarshal(stdout.Bytes(), &errResp); err != nil {
+	finalMsg, err := lastProtocolMessage(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if err = json.Unmarshal(finalMsg, &errResp); err != nil {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 	if errResp.Code != api.ErrToolNotFound {
@@ -217,3 +247,30 @@ func TestToolNotFound(t *testing.T) {
 		t.Errorf("expected error message to contain tool name, got %q", errMsg)
 	}
 }
+
+// lastProtocolMessage returns the last non-accepted, non-event JSON line from stdout.
+func lastProtocolMessage(raw []byte) ([]byte, error) {
+	lines := bytes.Split(raw, []byte("\n"))
+	var last []byte
+	for _, line := range lines {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var peek struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &peek); err != nil {
+			return nil, err
+		}
+		if peek.Type == "accepted" || peek.Type == "event" {
+			continue
+		}
+		last = line
+	}
+	if last == nil {
+		return nil, fmt.Errorf("no final response in %q", raw)
+	}
+	return last, nil
+}
+

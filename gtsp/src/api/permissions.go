@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -30,6 +31,9 @@ type TSPSession struct {
 	allowedTools   map[string]bool
 	sessionID      string
 	logger         *SessionLogger
+
+	opsMu      sync.Mutex
+	operations map[string]context.CancelFunc // in-flight tool operations
 }
 
 func NewSession() Session {
@@ -215,4 +219,44 @@ func checkPathRules(absTarget string, rules []PathRule, actionType string) error
 		Code:    ErrSandboxDenied,
 		Message: fmt.Sprintf("security error: %s access to %q is denied (no matching allow rule)", actionType, absTarget),
 	}
+}
+
+// StartOperation registers an in-flight tool operation and returns its cancelable context.
+// Returns an error if operationID is already in flight on this session.
+func (s *TSPSession) StartOperation(operationID string) (context.Context, error) {
+	s.opsMu.Lock()
+	defer s.opsMu.Unlock()
+	if s.operations == nil {
+		s.operations = make(map[string]context.CancelFunc)
+	}
+	if _, exists := s.operations[operationID]; exists {
+		return nil, fmt.Errorf("duplicate in-flight operation_id: %s", operationID)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.operations[operationID] = cancel
+	return ctx, nil
+}
+
+// FinishOperation removes an in-flight operation. Safe to call if already cancelled or finished.
+func (s *TSPSession) FinishOperation(operationID string) {
+	s.opsMu.Lock()
+	defer s.opsMu.Unlock()
+	if cancel, ok := s.operations[operationID]; ok {
+		cancel()
+		delete(s.operations, operationID)
+	}
+}
+
+// CancelOperation cancels an in-flight tool operation. Returns false if not found.
+// The operation entry is removed; the handler goroutine observes ctx cancellation and finishes.
+func (s *TSPSession) CancelOperation(operationID string) bool {
+	s.opsMu.Lock()
+	defer s.opsMu.Unlock()
+	cancel, ok := s.operations[operationID]
+	if !ok {
+		return false
+	}
+	cancel()
+	delete(s.operations, operationID)
+	return true
 }

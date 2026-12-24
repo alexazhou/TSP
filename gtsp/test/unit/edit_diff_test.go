@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"gTSP/src/tools"
@@ -37,7 +38,7 @@ func TestEditDiffExtend(t *testing.T) {
 			"old_string": "target old",
 			"new_string": "target new",
 		})
-		rawRes, err := tools.EditHandler(session, params)
+		rawRes, err := tools.EditHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +106,7 @@ func TestEditDiffExtend(t *testing.T) {
 			"new_string":     "new_val",
 			"allow_multiple": true,
 		})
-		rawRes, err := tools.EditHandler(session, params)
+		rawRes, err := tools.EditHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +137,7 @@ func TestEditDiffExtend(t *testing.T) {
 			"old_string": "second",
 			"new_string": "updated",
 		})
-		rawRes, err := tools.EditHandler(session, params)
+		rawRes, err := tools.EditHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,7 +175,7 @@ func TestEditDiffExtend(t *testing.T) {
 			"new_string":     "changed_",
 			"allow_multiple": true,
 		})
-		rawRes, err := tools.EditHandler(session, params)
+		rawRes, err := tools.EditHandler(context.Background(), session, params)
 		if err != nil {
 			t.Fatal(err)
 		}

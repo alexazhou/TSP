@@ -13,6 +13,7 @@ package unit_test
 // 用唯一 marker 判定，不依赖时间与行号，避免「恰好相等」式恒真断言。
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -67,7 +68,7 @@ func TestDefect2_TruncationKeepsTail(t *testing.T) {
 	params := json.RawMessage(`{
 		"command": "i=1; while [ $i -le 1200 ]; do echo \"line $i\"; i=$((i+1)); done; echo END_MARKER"
 	}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("ExecuteBashHandler failed: %v", err)
 	}
@@ -94,7 +95,7 @@ func TestDefect3_TruncationNeverSplitsUTF8(t *testing.T) {
 	params := json.RawMessage(`{
 		"command": "i=0; while [ $i -lt 20000 ]; do printf '中'; i=$((i+1)); done; echo; echo TAIL_MARKER"
 	}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("ExecuteBashHandler failed: %v", err)
 	}
@@ -124,7 +125,7 @@ func TestDefect4_TimeoutBackgroundOutputIsTruncated(t *testing.T) {
 		"command": "i=0; while [ $i -lt 2000 ]; do echo \"-------------------------------- padding line $i\"; i=$((i+1)); done; sleep 30",
 		"task_timeout": 1
 	}`)
-	res, err := tools.ExecuteBashHandler(session, params)
+	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("ExecuteBashHandler failed: %v", err)
 	}
@@ -133,7 +134,7 @@ func TestDefect4_TimeoutBackgroundOutputIsTruncated(t *testing.T) {
 		t.Fatalf("expected BashBackgroundResult, got %T", res)
 	}
 	defer func() {
-		if _, err := tools.ProcessStopHandler(session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID))); err != nil {
+		if _, err := tools.ProcessStopHandler(context.Background(), session, json.RawMessage(fmt.Sprintf(`{"process_id":%q}`, bg.ProcessID))); err != nil {
 			t.Logf("cleanup process_stop failed: %v", err)
 		}
 	}()

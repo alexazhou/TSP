@@ -12,6 +12,20 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func wsReadFinal(t *testing.T, conn *websocket.Conn) api.Response {
+	t.Helper()
+	for {
+		var resp api.Response
+		if err := conn.ReadJSON(&resp); err != nil {
+			t.Fatalf("failed to read JSON: %v", err)
+		}
+		if resp.Type == "accepted" || resp.Type == "event" {
+			continue
+		}
+		return resp
+	}
+}
+
 func newTestWSServer(dispatcher *api.Dispatcher) *httptest.Server {
 	mux := http.NewServeMux()
 	upgrader := websocket.Upgrader{}
@@ -41,9 +55,9 @@ func newTestWSServer(dispatcher *api.Dispatcher) *httptest.Server {
 func wsInitialize(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
 	initReq := api.Request{
-		ID:     "init",
+		OperationID: "init",
 		Method: "initialize",
-		Input:  json.RawMessage(`{"protocolVersion": "0.3"}`),
+		Input:  json.RawMessage(`{"protocolVersion": "0.4"}`),
 	}
 	if err := conn.WriteJSON(initReq); err != nil {
 		t.Fatalf("failed to send initialize: %v", err)
@@ -73,7 +87,7 @@ func TestWebSocket_Integration(t *testing.T) {
 
 	// Send a tool request
 	req := api.Request{
-		ID:     "ws_test_1",
+		OperationID: "ws_test_1",
 		Method: "tool",
 		Tool:   "execute_bash",
 		Input:  json.RawMessage(`{"command": "echo hello_ws"}`),
@@ -82,15 +96,10 @@ func TestWebSocket_Integration(t *testing.T) {
 		t.Fatalf("failed to write JSON: %v", err)
 	}
 
-	// Read response
-	var resp api.Response
-	err = conn.ReadJSON(&resp)
-	if err != nil {
-		t.Fatalf("failed to read JSON: %v", err)
-	}
+	resp := wsReadFinal(t, conn)
 
-	if resp.ID != "ws_test_1" {
-		t.Errorf("expected ID ws_test_1, got %q", resp.ID)
+	if resp.OperationID != "ws_test_1" {
+		t.Errorf("expected ID ws_test_1, got %q", resp.OperationID)
 	}
 
 	// Check result
@@ -124,19 +133,17 @@ func TestWebSocket_Concurrency(t *testing.T) {
 	wsInitialize(t, conn2)
 
 	// Send requests
-	conn1.WriteJSON(api.Request{ID: "c1", Method: "tool", Tool: "execute_bash", Input: json.RawMessage(`{"command": "sleep 0.2 && echo c1"}`)})
-	conn2.WriteJSON(api.Request{ID: "c2", Method: "tool", Tool: "execute_bash", Input: json.RawMessage(`{"command": "echo c2"}`)})
+	conn1.WriteJSON(api.Request{OperationID: "c1", Method: "tool", Tool: "execute_bash", Input: json.RawMessage(`{"command": "sleep 0.2 && echo c1"}`)})
+	conn2.WriteJSON(api.Request{OperationID: "c2", Method: "tool", Tool: "execute_bash", Input: json.RawMessage(`{"command": "echo c2"}`)})
 
-	// Conn2 should return first
-	var resp2 api.Response
-	conn2.ReadJSON(&resp2)
-	if resp2.ID != "c2" {
-		t.Errorf("expected c2 first, got %q", resp2.ID)
+	// Conn2 should return first (skip accepted)
+	resp2 := wsReadFinal(t, conn2)
+	if resp2.OperationID != "c2" {
+		t.Errorf("expected c2 first, got %q", resp2.OperationID)
 	}
 
-	var resp1 api.Response
-	conn1.ReadJSON(&resp1)
-	if resp1.ID != "c1" {
-		t.Errorf("expected c1 second, got %q", resp1.ID)
+	resp1 := wsReadFinal(t, conn1)
+	if resp1.OperationID != "c1" {
+		t.Errorf("expected c1 second, got %q", resp1.OperationID)
 	}
 }

@@ -13,6 +13,7 @@ package unit_test
 // 全部用真实内置 schema（tools.ListDirSchema 等），handler 换成探针以便观测。
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -102,7 +103,7 @@ func newToolHarness(t *testing.T) *toolHarness {
 
 	for name, definition := range realToolSchemas() {
 		toolName := name
-		handler := func(_ api.Session, params json.RawMessage) (interface{}, error) {
+		handler := func(_ context.Context, _ api.Session, params json.RawMessage) (interface{}, error) {
 			h.mu.Lock()
 			h.calls++
 			h.lastInput = string(params)
@@ -115,7 +116,7 @@ func newToolHarness(t *testing.T) *toolHarness {
 	}
 
 	h.session = api.NewSession()
-	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"id":"init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"operation_id":"init","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	h.stdout.Reset()
 	return h
 }
@@ -134,7 +135,7 @@ func (h *toolHarness) call(t *testing.T, tool, inputJSON string) (respType, code
 	callsBefore, _ := h.probeState()
 	h.stdout.Reset()
 
-	request := fmt.Sprintf(`{"id":"1","method":"tool","tool":%q,"input":%s}`, tool, inputJSON)
+	request := fmt.Sprintf(`{"operation_id":"1","method":"tool","tool":%q,"input":%s}`, tool, inputJSON)
 	h.dispatcher.HandleRequest(h.session, h.client, []byte(request))
 
 	raw := append([]byte(nil), h.stdout.Bytes()...)
@@ -147,8 +148,12 @@ func (h *toolHarness) call(t *testing.T, tool, inputJSON string) (respType, code
 		Code  string      `json:"code"`
 		Error interface{} `json:"error"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		t.Fatalf("%s %s: response is not JSON: %v (%s)", tool, inputJSON, err, raw)
+	final, err := lastProtocolMessage(raw)
+	if err != nil {
+		t.Fatalf("%s %s: %v", tool, inputJSON, err)
+	}
+	if err := json.Unmarshal(final, &envelope); err != nil {
+		t.Fatalf("%s %s: response is not JSON: %v (%s)", tool, inputJSON, err, final)
 	}
 	text, _ := envelope.Error.(string)
 	callsAfter, _ := h.probeState()
@@ -528,14 +533,19 @@ func TestValidation_ReusableAfterErrorAndConcurrent(t *testing.T) {
 			client := api.NewStdioClient(nil, stdout)
 			session := api.NewSession()
 			session.SetInitialized(true)
-			request := fmt.Sprintf(`{"id":"c%d","method":"tool","tool":"list_dir","input":%s}`, index, input)
+			request := fmt.Sprintf(`{"operation_id":"c%d","method":"tool","tool":"list_dir","input":%s}`, index, input)
 			h.dispatcher.HandleRequest(session, client, []byte(request))
 
+			finalMsg, err := lastProtocolMessage(stdout.Bytes())
+			if err != nil {
+				results[index] = fmt.Sprintf("worker %d: %v (%s)", index, err, stdout.Bytes())
+				return
+			}
 			var envelope struct {
 				Type string `json:"type"`
 			}
-			if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
-				results[index] = fmt.Sprintf("worker %d: response is not JSON: %v (%s)", index, err, stdout.Bytes())
+			if err := json.Unmarshal(finalMsg, &envelope); err != nil {
+				results[index] = fmt.Sprintf("worker %d: response is not JSON: %v (%s)", index, err, finalMsg)
 				return
 			}
 			if envelope.Type != wantType {
@@ -586,7 +596,7 @@ func TestSchemaRegistration_FailsOnInvalidSchema(t *testing.T) {
 				Description: "broken",
 				InputSchema: testCase.schema,
 			}
-			err := dispatcher.RegisterWithSchema("broken", func(api.Session, json.RawMessage) (interface{}, error) {
+			err := dispatcher.RegisterWithSchema("broken", func(context.Context, api.Session, json.RawMessage) (interface{}, error) {
 				return nil, nil
 			}, definition)
 			if err == nil {

@@ -1,10 +1,13 @@
 package api
 
-import "encoding/json"
+import (
+	"context"
+	"encoding/json"
+)
 
 const Version = "v0.8.0-beta.2"
 
-// ErrorCode defines typed error codes per TSP v0.3 spec
+// ErrorCode defines typed error codes per TSP v0.4 spec
 type ErrorCode = string
 
 const (
@@ -21,7 +24,8 @@ const (
 	ErrOSDenied      ErrorCode = "security/os_denied"
 
 	// Execution errors
-	ErrExecTimeout ErrorCode = "exec/timeout"
+	ErrExecTimeout        ErrorCode = "exec/timeout"
+	ErrOperationCancelled ErrorCode = "operation/cancelled"
 
 	// Resource errors
 	ErrNotFound          ErrorCode = "resource/not_found"
@@ -44,27 +48,34 @@ func (e *TSPError) Error() string {
 	return e.Message
 }
 
-// Request represents a TSP v0.3 request
+// Request represents a TSP request. Correlation field is operation_id.
 type Request struct {
-	ID     string          `json:"id"`
-	Method string          `json:"method"`
-	Tool   string          `json:"tool,omitempty"`
-	Input  json.RawMessage `json:"input"`
+	OperationID string          `json:"operation_id"`
+	Method      string          `json:"method"`
+	Tool        string          `json:"tool,omitempty"`
+	Input       json.RawMessage `json:"input"`
 }
 
 // Response represents a successful TSP result response
 type Response struct {
-	ID     string      `json:"id"`
-	Type   string      `json:"type"`
-	Result interface{} `json:"result,omitempty"`
+	OperationID string      `json:"operation_id"`
+	Type        string      `json:"type"`
+	Result      interface{} `json:"result,omitempty"`
+}
+
+// AcceptedResponse is sent after a tool request passes pre-execution checks
+// and before the handler runs. Clients MUST NOT treat it as the final response.
+type AcceptedResponse struct {
+	OperationID string `json:"operation_id"`
+	Type        string `json:"type"`
 }
 
 // ErrorResponse represents a TSP error response
 type ErrorResponse struct {
-	ID    *string     `json:"id"`
-	Type  string      `json:"type"`
-	Code  ErrorCode   `json:"code"`
-	Error interface{} `json:"error"`
+	OperationID *string     `json:"operation_id"`
+	Type        string      `json:"type"`
+	Code        ErrorCode   `json:"code"`
+	Error       interface{} `json:"error"`
 }
 
 // InitializeParams defines input for the initialize request
@@ -106,7 +117,7 @@ type ToolDefinition struct {
 	InputSchema interface{} `json:"input_schema"`
 }
 
-// Session represents a per-connection state for the TSP v0.3 protocol.
+// Session represents a per-connection state for the TSP protocol.
 type Session interface {
 	IsInitialized() bool
 	SetInitialized(v bool)
@@ -123,6 +134,11 @@ type Session interface {
 	CheckRead(absPath string) error
 	CheckWrite(absPath string) error
 	CheckNetwork() error
+
+	// In-flight tool operations (for accepted + cancel)
+	StartOperation(operationID string) (context.Context, error)
+	FinishOperation(operationID string)
+	CancelOperation(operationID string) bool
 
 	// Session-specific logging
 	GetSessionID() string

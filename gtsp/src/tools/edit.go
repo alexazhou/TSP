@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
@@ -71,7 +72,7 @@ var EditSchema = api.ToolDefinition{
 }
 
 // EditHandler implements precision editing via string replacement
-func EditHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func EditHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p EditParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)

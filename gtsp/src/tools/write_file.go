@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"os"
@@ -48,7 +49,7 @@ var WriteFileSchema = api.ToolDefinition{
 const maxWriteFileSize = 100 * 1024 // 100KB limit for safety
 
 // WriteFileHandler implements write_file with atomic writing and dir creation
-func WriteFileHandler(session api.Session, params json.RawMessage) (interface{}, error) {
+func WriteFileHandler(ctx context.Context, session api.Session, params json.RawMessage) (interface{}, error) {
 	var p WriteFileParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid params: %v", err)

@@ -137,6 +137,10 @@ func ListDirHandler(ctx context.Context, session api.Session, params json.RawMes
 		return nil, classifiedErr(err, "error accessing directory: %v", err)
 	}
 
+	if ctx.Err() != nil {
+		return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
+	}
+
 	if len(result.Items) == limit {
 		result.Truncated = true
 	}
@@ -205,7 +209,10 @@ func walkDir(ctx context.Context, root, current string, currentDepth, maxDepth, 
 		})
 
 		if entry.IsDir() && currentDepth < maxDepth {
-			_ = walkDir(ctx, root, filepath.Join(current, entry.Name()), currentDepth+1, maxDepth, limit, ignorePatterns, items)
+			// Subdirectory read errors stay ignored, as before; only cancellation propagates.
+			if err := walkDir(ctx, root, filepath.Join(current, entry.Name()), currentDepth+1, maxDepth, limit, ignorePatterns, items); err != nil && ctx.Err() != nil {
+				return err
+			}
 		}
 	}
 	return nil

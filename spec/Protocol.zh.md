@@ -579,6 +579,7 @@ type ErrorCode =
     | "protocol/invalid_params"     // 工具特定参数验证失败
     | "protocol/not_initialized"    // 工具请求在 initialize 之前到达
     | "protocol/shutting_down"      // 请求在 shutdown 之后到达
+    | "operation/cancelled"         // tool 操作被 cancel 请求取消
 
     // 安全错误
     | "security/unauthorized"       // 缺失或无效的认证凭据
@@ -610,7 +611,7 @@ type ErrorCode =
 ### 请求
 
 ```typescript
-type Request = LifecycleRequest | ToolRequest;
+type Request = LifecycleRequest | ToolRequest | CancelRequest;
 
 interface BaseRequest {
     operation_id: string;
@@ -625,6 +626,13 @@ interface LifecycleRequest extends BaseRequest {
 interface ToolRequest extends BaseRequest {
     method: "tool";
     tool: string;
+}
+
+interface CancelRequest extends BaseRequest {
+    method: "cancel";
+    input: {
+        target_operation_id: string; // 要取消的那次 tool 调用的 operation_id
+    };
 }
 ```
 
@@ -673,11 +681,26 @@ interface Response {
 }
 ```
 
+### 已接受
+
+```typescript
+interface AcceptedResponse {
+    operation_id: string;
+    type: "accepted";
+}
+```
+
+**示例：**
+
+```json
+{"operation_id":"req-1","type":"accepted"}
+```
+
 ### 错误响应
 
 ```typescript
 interface ErrorResponse {
-    operation_operation_id: string | null;
+    operation_id: string | null;
     type: "error";
     code: ErrorCode;
     error: string | object;

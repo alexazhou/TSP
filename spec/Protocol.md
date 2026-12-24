@@ -579,6 +579,7 @@ type ErrorCode =
     | "protocol/invalid_params"     // Tool-specific parameter validation failed
     | "protocol/not_initialized"    // Tool request arrived before initialize
     | "protocol/shutting_down"      // Request arrived after shutdown
+    | "operation/cancelled"         // Tool operation was cancelled by a cancel request
 
     // Security errors
     | "security/unauthorized"       // Missing or invalid authentication credentials
@@ -610,7 +611,7 @@ Formal TypeScript definitions and concrete examples for all protocol messages. T
 ### Request
 
 ```typescript
-type Request = LifecycleRequest | ToolRequest;
+type Request = LifecycleRequest | ToolRequest | CancelRequest;
 
 interface BaseRequest {
     operation_id: string;
@@ -625,6 +626,13 @@ interface LifecycleRequest extends BaseRequest {
 interface ToolRequest extends BaseRequest {
     method: "tool";
     tool: string;
+}
+
+interface CancelRequest extends BaseRequest {
+    method: "cancel";
+    input: {
+        target_operation_id: string; // operation_id of the tool call to cancel
+    };
 }
 ```
 
@@ -673,11 +681,26 @@ interface Response {
 }
 ```
 
+### Accepted
+
+```typescript
+interface AcceptedResponse {
+    operation_id: string;
+    type: "accepted";
+}
+```
+
+**Example:**
+
+```json
+{"operation_id":"req-1","type":"accepted"}
+```
+
 ### Error Response
 
 ```typescript
 interface ErrorResponse {
-    operation_operation_id: string | null;
+    operation_id: string | null;
     type: "error";
     code: ErrorCode;
     error: string | object;

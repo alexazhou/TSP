@@ -165,6 +165,12 @@ func (d *Dispatcher) HandleRequest(session Session, client Client, data []byte) 
 			handlerInput = effective
 		}
 
+		if req.OperationID == "" {
+			opID := req.OperationID
+			d.SendError(session, client, &opID, ErrInvalidParams, "operation_id is required")
+			return
+		}
+
 		ctx, err := session.StartOperation(req.OperationID)
 		if err != nil {
 			opID := req.OperationID

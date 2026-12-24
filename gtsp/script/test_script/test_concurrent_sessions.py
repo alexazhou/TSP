@@ -47,7 +47,7 @@ def test_concurrent_sessions():
     
     # Send initialize to all at once
     for i, proc in enumerate(procs):
-        init = json.dumps({"operation_id": str(i), "method": "initialize", "input": {"protocolVersion": "0.3"}})
+        init = json.dumps({"operation_id": str(i), "method": "initialize", "input": {"protocolVersion": "0.4"}})
         proc.stdin.write((init + "\n").encode())
         proc.stdin.flush()
     

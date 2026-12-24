@@ -106,10 +106,10 @@ To force an external program, set `BB_OVERRIDE_APPLETS` (space-separated), e.g.
 #### Interaction Example (stdin)
 Send a JSON request to the program (newline required):
 ```json
-{"id": "1", "method": "initialize", "input": {"protocolVersion": "0.3"}}
+{"operation_id": "1", "method": "initialize", "input": {"protocolVersion": "0.4"}}
 ```
 
-### Toolset (TSP v0.3)
+### Toolset (TSP v0.4)
 
 | Method | Description | Key Parameters | Features |
 | :--- | :--- | :--- | :--- |

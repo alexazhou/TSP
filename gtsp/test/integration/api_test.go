@@ -41,7 +41,7 @@ func TestDispatcher_sendResponse(t *testing.T) {
 	})
 
 	// Initialize first (synchronous call)
-	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset() // discard initialize response
 
 	// Now invoke the tool
@@ -91,7 +91,7 @@ func TestInitialize(t *testing.T) {
 	client := api.NewStdioClient(nil, stdout)
 	session := api.NewSession()
 
-	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"initialize","input":{"protocolVersion":"0.3","clientInfo":{"name":"test"}}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"initialize","input":{"protocolVersion":"0.4","clientInfo":{"name":"test"}}}`))
 
 	var resp api.Response
 	finalMsg, err := lastProtocolMessage(stdout.Bytes())
@@ -132,7 +132,7 @@ func TestShutdown(t *testing.T) {
 	session := api.NewSession()
 
 	// Initialize
-	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 
 	// Shutdown
@@ -226,7 +226,7 @@ func TestToolNotFound(t *testing.T) {
 	session := api.NewSession()
 
 	// Initialize first
-	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 
 	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"1","method":"tool","tool":"nonexistent","input":{}}`))

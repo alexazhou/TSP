@@ -17,7 +17,7 @@ from .adapters.openai import TspOpenAIAdapter
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_PROTOCOL_VERSION = "0.3"
+_DEFAULT_PROTOCOL_VERSION = "0.4"
 
 # 子进程 stdout/stderr 的 StreamReader buffer 上限。
 # asyncio 默认 64KB（2**16），read_image 等大响应（base64 可达数 MB）会超出导致读取失败，

@@ -116,7 +116,7 @@ func newToolHarness(t *testing.T) *toolHarness {
 	}
 
 	h.session = api.NewSession()
-	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"operation_id":"init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"operation_id":"init","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	h.stdout.Reset()
 	return h
 }

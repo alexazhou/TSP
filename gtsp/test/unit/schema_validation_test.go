@@ -42,7 +42,7 @@ func makeDispatcherWithSchema() *api.Dispatcher {
 func initializeAndDiscard(t *testing.T, d *api.Dispatcher, client *api.StdioClient, stdout *bytes.Buffer) api.Session {
 	t.Helper()
 	session := api.NewSession()
-	d.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	d.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 	return session
 }

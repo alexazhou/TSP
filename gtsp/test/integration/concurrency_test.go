@@ -52,7 +52,7 @@ func (m *mockWriter) Write(p []byte) (n int, err error) {
 func initDispatcher(d *api.Dispatcher, s api.Session) {
 	var buf bytes.Buffer
 	client := api.NewStdioClient(nil, &buf)
-	d.HandleRequest(s, client, []byte(`{"operation_id":"_init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	d.HandleRequest(s, client, []byte(`{"operation_id":"_init","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 }
 
 func TestDispatcher_Concurrency(t *testing.T) {

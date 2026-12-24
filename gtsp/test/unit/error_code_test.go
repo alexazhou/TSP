@@ -43,7 +43,7 @@ func newErrorCodeHarness(t *testing.T) *errorCodeHarness {
 		t.Fatalf("RegisterAll: %v", err)
 	}
 	h.session = setupTestSession(t.TempDir())
-	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"operation_id":"init","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	h.dispatcher.HandleRequest(h.session, h.client, []byte(`{"operation_id":"init","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	h.stdout.Reset()
 	return h
 }

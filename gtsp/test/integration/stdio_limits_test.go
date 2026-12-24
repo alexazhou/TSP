@@ -129,7 +129,7 @@ func TestStdioAcceptsRequestLargerThan64KB(t *testing.T) {
 			inW, out, done := runStdioSession(t, dispatcher, session)
 			defer inW.Close()
 
-			initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`)
+			initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`)
 			if err := sendLine(inW, initReq); err != nil {
 				t.Fatalf("写入 initialize 失败: %v", err)
 			}
@@ -189,7 +189,7 @@ func TestStdioRejectsRequestLargerThanConfiguredMax(t *testing.T) {
 	inW, out, done := runStdioSession(t, dispatcher, session)
 	defer inW.Close()
 
-	initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`)
+	initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`)
 	if err := sendLine(inW, initReq); err != nil {
 		t.Fatalf("写入 initialize 失败: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestServeStdioKillsBackgroundProcessesOnEOF(t *testing.T) {
 
 	inW, out, done := runStdioSession(t, dispatcher, session)
 
-	initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`)
+	initReq := []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`)
 	if err := sendLine(inW, initReq); err != nil {
 		t.Fatalf("写入 initialize 失败: %v", err)
 	}

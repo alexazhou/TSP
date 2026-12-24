@@ -112,7 +112,7 @@ func TestServeWS_PanicRecovery(t *testing.T) {
 	defer conn.Close()
 
 	// Initialize
-	conn.WriteJSON(api.Request{OperationID: "init", Method: "initialize", Input: json.RawMessage(`{"protocolVersion":"0.3"}`)})
+	conn.WriteJSON(api.Request{OperationID: "init", Method: "initialize", Input: json.RawMessage(`{"protocolVersion":"0.4"}`)})
 	var initResp api.Response
 	conn.ReadJSON(&initResp)
 

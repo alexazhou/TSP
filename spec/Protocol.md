@@ -1,6 +1,6 @@
 # TSP Protocol
 
-**Version:** 0.3  |  **Status:** Draft
+**Version:** 0.4  |  **Status:** Draft
 
 ---
 
@@ -102,7 +102,7 @@ For environments that cannot set custom HTTP headers (e.g. browser `WebSocket` A
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "auth": {"token": "<token>"},
         "clientInfo": {"name": "browser-agent"}
     }
@@ -261,7 +261,7 @@ The `initialize` request serves three purposes:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `protocolVersion` | string | Yes | Protocol version the client supports, e.g. `"0.3"`. |
+| `protocolVersion` | string | Yes | Protocol version the client supports, e.g. `"0.4"`. |
 | `clientInfo.name` | string | No | Client name for logging, e.g. `"my-agent"`. |
 | `clientInfo.version` | string | No | Client version string. |
 | `auth.token` | string | No | Bearer token for WebSocket authentication when HTTP headers cannot be set. See §2.2. |
@@ -631,7 +631,7 @@ interface ToolRequest extends BaseRequest {
 **Example — lifecycle request:**
 
 ```json
-{"operation_id":"init-1","method":"initialize","input":{"protocolVersion":"0.3","clientInfo":{"name":"my-agent"}}}
+{"operation_id":"init-1","method":"initialize","input":{"protocolVersion":"0.4","clientInfo":{"name":"my-agent"}}}
 ```
 
 **Example — tool invocation:**
@@ -820,7 +820,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "clientInfo": {"name": "my-agent", "version": "1.0"}
     }
 }
@@ -832,7 +832,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "clientInfo": {"name": "code-reviewer"},
         "capabilities": {
             "tools": {"exclude": ["write_file", "edit", "execute_bash"]}
@@ -847,7 +847,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "capabilities": {
             "tools": {"include": ["read_file", "list_dir", "grep_search"]}
         }
@@ -861,7 +861,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "type": "result",
     "result": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "serverInfo": {"name": "gTSP", "version": "v0.3.0"},
         "capabilities": {
             "tools": [
@@ -900,7 +900,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "type": "error",
     "code": "protocol/parse_error",
-    "error": "unsupported protocol version \"1.0\"; server supports \"0.3\""
+    "error": "unsupported protocol version \"1.0\"; server supports \"0.4\""
 }
 ```
 

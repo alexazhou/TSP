@@ -217,7 +217,7 @@ func startGTSP(t *testing.T, opts ...sessionOption) *TSPSession {
 
 	if !cfg.noAutoInit {
 		initInput := map[string]any{
-			"protocolVersion": "0.3",
+			"protocolVersion": "0.4",
 		}
 		if len(cfg.include) > 0 || len(cfg.exclude) > 0 {
 			toolsCap := map[string]any{}
@@ -458,7 +458,7 @@ func wsConnect(t *testing.T, wsURL string, include ...string) *WSSession {
 	ws := &WSSession{t: t, conn: conn}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	initInput := map[string]any{"protocolVersion": "0.3"}
+	initInput := map[string]any{"protocolVersion": "0.4"}
 	if len(include) > 0 {
 		initInput["capabilities"] = map[string]any{
 			"tools": map[string]any{"include": include},

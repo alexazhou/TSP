@@ -49,7 +49,7 @@ def test_websocket_sessions():
         
         for i in range(num_clients):
             ws = websocket.create_connection("ws://localhost:9876/tsp")
-            init = json.dumps({"operation_id": str(i), "method": "initialize", "input": {"protocolVersion": "0.3"}})
+            init = json.dumps({"operation_id": str(i), "method": "initialize", "input": {"protocolVersion": "0.4"}})
             ws.send(init)
             response = ws.recv()
             print(f"  Client {i} initialized")

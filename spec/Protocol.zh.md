@@ -1,6 +1,6 @@
 # TSP 协议
 
-**版本:** 0.3  |  **状态:** Draft
+**版本:** 0.4  |  **状态:** Draft
 
 ---
 
@@ -102,7 +102,7 @@ Authorization: Bearer <token>
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "auth": {"token": "<token>"},
         "clientInfo": {"name": "browser-agent"}
     }
@@ -261,7 +261,7 @@ Authorization: Bearer <token>
 
 | 字段 | 类型 | 必须 | 描述 |
 |---|---|---|---|
-| `protocolVersion` | string | 是 | 客户端支持的协议版本，如 `"0.3"`。 |
+| `protocolVersion` | string | 是 | 客户端支持的协议版本，如 `"0.4"`。 |
 | `clientInfo.name` | string | 否 | 客户端名称用于日志，如 `"my-agent"`。 |
 | `clientInfo.version` | string | 否 | 客户端版本字符串。 |
 | `auth.token` | string | 否 | 无法设置 HTTP 头时的 WebSocket 认证 token。见 §2.2。 |
@@ -631,7 +631,7 @@ interface ToolRequest extends BaseRequest {
 **示例 — 生命周期请求：**
 
 ```json
-{"operation_id":"init-1","method":"initialize","input":{"protocolVersion":"0.3","clientInfo":{"name":"my-agent"}}}
+{"operation_id":"init-1","method":"initialize","input":{"protocolVersion":"0.4","clientInfo":{"name":"my-agent"}}}
 ```
 
 **示例 — 工具调用：**
@@ -820,7 +820,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "clientInfo": {"name": "my-agent", "version": "1.0"}
     }
 }
@@ -832,7 +832,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "clientInfo": {"name": "code-reviewer"},
         "capabilities": {
             "tools": {"exclude": ["write_file", "edit", "execute_bash"]}
@@ -847,7 +847,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "method": "initialize",
     "input": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "capabilities": {
             "tools": {"include": ["read_file", "list_dir", "grep_search"]}
         }
@@ -861,7 +861,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "type": "result",
     "result": {
-        "protocolVersion": "0.3",
+        "protocolVersion": "0.4",
         "serverInfo": {"name": "gTSP", "version": "v0.3.0"},
         "capabilities": {
             "tools": [
@@ -900,7 +900,7 @@ interface SandboxResult {
 {"operation_id": "init-1",
     "type": "error",
     "code": "protocol/parse_error",
-    "error": "unsupported protocol version \"1.0\"; server supports \"0.3\""
+    "error": "unsupported protocol version \"1.0\"; server supports \"0.4\""
 }
 ```
 

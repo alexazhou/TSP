@@ -57,7 +57,7 @@ func wsInitialize(t *testing.T, conn *websocket.Conn) {
 	initReq := api.Request{
 		OperationID: "init",
 		Method: "initialize",
-		Input:  json.RawMessage(`{"protocolVersion": "0.3"}`),
+		Input:  json.RawMessage(`{"protocolVersion": "0.4"}`),
 	}
 	if err := conn.WriteJSON(initReq); err != nil {
 		t.Fatalf("failed to send initialize: %v", err)

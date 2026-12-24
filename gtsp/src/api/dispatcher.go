@@ -206,7 +206,7 @@ func (d *Dispatcher) handleInitialize(session Session, client Client, req Reques
 	}
 
 	if !strings.HasPrefix(input.ProtocolVersion, "0.") {
-		d.SendError(session, client, &req.OperationID, ErrParseError, fmt.Sprintf("unsupported protocol version %q; server supports v0.3", input.ProtocolVersion))
+		d.SendError(session, client, &req.OperationID, ErrParseError, fmt.Sprintf("unsupported protocol version %q; server supports v0.4", input.ProtocolVersion))
 		return
 	}
 
@@ -240,7 +240,7 @@ func (d *Dispatcher) handleInitialize(session Session, client Client, req Reques
 	session.SetAllowedTools(allowedTools)
 
 	result := InitializeResult{
-		ProtocolVersion: "0.3",
+		ProtocolVersion: "0.4",
 		Workdir:         GetWorkdir(),
 	}
 	result.ServerInfo.Name = "gTSP"

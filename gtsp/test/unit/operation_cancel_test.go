@@ -20,7 +20,7 @@ func TestToolAcceptedThenResult(t *testing.T) {
 	dispatcher.Register("echo", func(_ context.Context, _ api.Session, params json.RawMessage) (interface{}, error) {
 		return map[string]string{"ok": "1"}, nil
 	})
-	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 
 	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"a1","method":"tool","tool":"echo","input":{}}`))
@@ -61,7 +61,7 @@ func TestCancelInFlightTool(t *testing.T) {
 			return map[string]string{"status": "too_late"}, nil
 		}
 	})
-	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 
 	var wg sync.WaitGroup
@@ -138,7 +138,7 @@ func TestInvalidParamsSkipsAccepted(t *testing.T) {
 			"additionalProperties": false,
 		},
 	})
-	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.3"}}`))
+	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"0","method":"initialize","input":{"protocolVersion":"0.4"}}`))
 	stdout.Reset()
 
 	dispatcher.HandleRequest(session, client, []byte(`{"operation_id":"bad","method":"tool","tool":"needs_name","input":{}}`))

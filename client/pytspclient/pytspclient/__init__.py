@@ -1,6 +1,6 @@
 """pytspclient — TSP 客户端 + LLM Adapter"""
 
-from .client import TSPClient
+from .client import TSPClient, Operation, ToolOperation
 from .types import (
     TSPRequest, TSPResponse, TSPEvent, TSPException,
     TSPInitializeResult, TSPToolResponse, TSPTool, TSPCapabilities,
@@ -11,7 +11,7 @@ from .adapters import LLMAdapter, TspAnthropicAdapter, TspOpenAIAdapter
 
 __version__ = "0.2.10b2"
 __all__ = [
-    "TSPClient",
+    "TSPClient", "Operation", "ToolOperation",
     "TSPRequest", "TSPResponse", "TSPEvent", "TSPException",
     "TSPInitializeResult", "TSPToolResponse", "TSPTool", "TSPCapabilities",
     "ToolCall", "ToolResult",

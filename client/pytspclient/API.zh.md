@@ -116,3 +116,33 @@ await client.cancel(target_operation_id)
 ```
 
 Cancels an in-flight tool call. The cancelled call raises `TSPException` with code `operation/cancelled`. Protocol field `id` was renamed to `operation_id`; tool calls first receive `type: accepted` then a final `result`/`error`.
+
+
+调用工具有两种方式：
+
+1. 一次调用。调用方不需要 `operation_id`。
+```python
+result = await client.call_tool(call) -> ToolResult
+```
+
+2. 两次调用。`start_tool_call` 发出请求后立即返回句柄。`operation_id` 由客户端内部生成，可以从句柄上读取，因此可以在执行过程中取消这次调用。
+```python
+op = await client.start_tool_call(call) -> ToolOperation
+op.operation_id                      # str，只读，由客户端内部生成
+
+# 执行过程中
+await client.cancel(op.operation_id)
+
+result = await op.wait() -> ToolResult   # 与 call_tool() 相同
+```
+
+底层请求也有同样的用法：
+```python
+result = await client.request(method, input_params, tool=None)
+
+op = await client.start_request(method, input_params, tool=None) -> Operation
+op.operation_id
+result = await op.wait()                 # 与 request() 相同
+```
+
+`wait()` 等待最终结果。`accepted` 只是中间确认，不会让 `wait()` 提前返回。操作被取消时，`wait()` 抛出 `TSPException`，code 为 `operation/cancelled`。超时和连接断开的行为与 `request()` 一致：超时从请求发出时开始计算，超时抛出 `TimeoutError`。

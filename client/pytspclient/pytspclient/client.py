@@ -25,6 +25,74 @@ _DEFAULT_PROTOCOL_VERSION = "0.4"
 _STREAM_READER_LIMIT = 10 * 1024 * 1024
 
 
+class Operation:
+    """已发出、尚未取回最终结果的请求句柄。
+
+    operation_id 由客户端内部生成，只读。
+    """
+
+    def __init__(self, client: "TSPClient", operation_id: str, future: asyncio.Future, started_at: float):
+        self._client = client
+        self._operation_id = operation_id
+        self._future = future
+        self._started_at = started_at
+        self._timed_out = False
+
+    @property
+    def operation_id(self) -> str:
+        """本次请求的 operation_id（客户端内部生成）。"""
+        return self._operation_id
+
+    def _timeout_error(self) -> TimeoutError:
+        return TimeoutError(f"TSP request timeout after {self._client.request_timeout_sec}s")
+
+    async def _wait_response(self) -> TSPResponse:
+        """等待最终响应，超时与连接关闭的行为和原 request() 一致。"""
+        client = self._client
+        future = self._future
+        if self._timed_out:
+            raise self._timeout_error()
+        if future.done():
+            # 结果已到达：即使超过超时时间也直接返回，与 wait_for 对已完成 future 的处理一致。
+            return future.result()
+
+        # 超时从请求发出时开始计算，与 request() 一致。
+        remaining = client.request_timeout_sec - (asyncio.get_running_loop().time() - self._started_at)
+        if remaining <= 0:
+            self._timed_out = True
+            future.cancel()
+            client.in_flight.pop(self._operation_id, None)
+            raise self._timeout_error()
+        try:
+            return await asyncio.wait_for(future, timeout=remaining)
+        except asyncio.TimeoutError:
+            self._timed_out = True
+            client.in_flight.pop(self._operation_id, None)
+            raise self._timeout_error()
+
+    async def wait(self) -> Any:
+        """等待最终结果，返回值与 request() 相同。被取消时抛出 TSPException（code 为 operation/cancelled）。"""
+        resp = await self._wait_response()
+        if resp.type == "error":
+            raise TSPException(str(resp.code or "tsp/error"), str(resp.error))
+        return resp.result
+
+
+class ToolOperation(Operation):
+    """工具调用的句柄，wait() 返回 ToolResult，与 call_tool() 相同。"""
+
+    def __init__(self, client: "TSPClient", operation_id: str, future: asyncio.Future, started_at: float, call: ToolCall):
+        super().__init__(client, operation_id, future, started_at)
+        self._call = call
+
+    async def wait(self) -> ToolResult:
+        """等待工具调用的最终结果，返回 ToolResult。被取消时抛出 TSPException（code 为 operation/cancelled）。"""
+        tsp_resp = await Operation.wait(self)
+        resp = TSPToolResponse.from_any(tsp_resp)
+        call = self._call
+        return ToolResult(call_id=call.id, name=call.name, output=resp.result)
+
+
 class TSPClient:
     """TSP 客户端，只懂 TSP 协议，不涉及 LLM 格式。
 
@@ -183,7 +251,12 @@ class TSPClient:
         except asyncio.CancelledError:
             pass
 
-    async def request(self, method: str, input_params: Any, tool: Optional[str] = None) -> Any:
+    async def start_request(self, method: str, input_params: Any, tool: Optional[str] = None) -> "Operation":
+        """发送请求并立即返回句柄，不等待最终结果。
+
+        operation_id 由客户端内部生成，可通过返回句柄的 operation_id 读取，
+        用于在执行过程中调用 cancel()。最终结果通过 await 句柄的 wait() 获取。
+        """
         if not self._connected or not self.process or not self.process.stdin:
             if not self._connected:
                 raise TSPException(TSP_ERROR_STDOUT_CLOSED, "TSP connection is closed")
@@ -204,16 +277,11 @@ class TSPClient:
             self.in_flight.pop(req_id, None)
             raise e
 
-        try:
-            resp: TSPResponse = await asyncio.wait_for(future, timeout=self.request_timeout_sec)
-        except asyncio.TimeoutError:
-            self.in_flight.pop(req_id, None)
-            raise TimeoutError(f"TSP request timeout after {self.request_timeout_sec}s")
+        return Operation(self, req_id, future, loop.time())
 
-        if resp.type == "error":
-            raise TSPException(str(resp.code or "tsp/error"), str(resp.error))
-
-        return resp.result
+    async def request(self, method: str, input_params: Any, tool: Optional[str] = None) -> Any:
+        op = await self.start_request(method, input_params, tool)
+        return await op.wait()
 
     async def initialize(
         self,
@@ -243,11 +311,19 @@ class TSPClient:
     async def sandbox(self, config: Dict[str, Any]) -> Dict[str, Any]:
         return await self.request("sandbox", config)
 
+    async def start_tool_call(self, call: ToolCall) -> "ToolOperation":
+        """发起工具调用并立即返回句柄，不等待最终结果。
+
+        句柄的 operation_id 由客户端内部生成，可用于 client.cancel(operation_id)。
+        await 句柄的 wait() 返回与 call_tool() 相同的 ToolResult。
+        """
+        op = await self.start_request("tool", call.input, tool=call.name)
+        return ToolOperation(self, op.operation_id, op._future, op._started_at, call)
+
     async def call_tool(self, call: ToolCall) -> ToolResult:
         """执行工具调用。"""
-        tsp_resp = await self.request("tool", call.input, tool=call.name)
-        resp = TSPToolResponse.from_any(tsp_resp)
-        return ToolResult(call_id=call.id, name=call.name, output=resp.result)
+        op = await self.start_tool_call(call)
+        return await op.wait()
 
     async def shutdown(self):
         try:

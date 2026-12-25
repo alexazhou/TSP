@@ -1,8 +1,8 @@
 package tools
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -138,7 +138,7 @@ func ReadImageHandler(ctx context.Context, session api.Session, params json.RawM
 	info, err := os.Stat(absPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, typedErr(api.ErrNotFound, "file not found: %s", p.FilePath)
+			return nil, notFoundErr(p.FilePath, absPath)
 		}
 		return nil, classifiedErr(err, "error opening file: %v", err)
 	}

@@ -1,8 +1,8 @@
 package tools
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"gTSP/src/api"
@@ -156,7 +156,7 @@ func ReadFileHandler(ctx context.Context, session api.Session, params json.RawMe
 	f, err := os.Open(absPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, typedErr(api.ErrNotFound, "file not found: %s", p.Path)
+			return nil, notFoundErr(p.Path, absPath)
 		}
 		return nil, classifiedErr(err, "error opening file: %v", err)
 	}

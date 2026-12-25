@@ -84,7 +84,8 @@ The max size is configurable via the `--max-image-size` server flag (bytes); `0`
 
 | Condition | Error code | Error message |
 |---|---|---|
-| File not found | `resource/not_found` | `file not found: <path>` |
+| Parent directory not found | `resource/not_found` | `parent directory not found: <first-missing-dir> (requested path: <absolute path>)` — `<first-missing-dir>` is the first directory, walking down from the path root, that does not exist |
+| File not found (directory exists) | `resource/not_found` | `file not found: <path> (directory exists: <dir>)` |
 | Path is a directory | `resource/is_directory` | `path is a directory: <path>` |
 | Unsupported format | `resource/unsupported_format` | `unsupported image format: <path> (supported: png, jpeg, gif, webp, bmp)` |
 | File too large | `resource/too_large` | `image file is too large (<N> bytes, max <M> bytes). Please compress the image and try again` |

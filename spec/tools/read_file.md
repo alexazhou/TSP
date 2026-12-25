@@ -81,7 +81,8 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 
 | Condition | Error code | Error message |
 |---|---|---|
-| File not found | `resource/not_found` | `file not found: <path>` |
+| Parent directory not found | `resource/not_found` | `parent directory not found: <first-missing-dir> (requested path: <absolute path>)` — `<first-missing-dir>` is the first directory, walking down from the path root, that does not exist |
+| File not found (directory exists) | `resource/not_found` | `file not found: <path> (directory exists: <dir>)` |
 | Path is a directory | `resource/is_directory` | `path is a directory: <path>` |
 | File exceeds 16 MB | `resource/too_large` | `file is too large (<N> bytes, max 16777216 bytes); use 'grep_search' or shell tools instead` |
 | File is binary (UTF-8 path) | `resource/unsupported_format` | `file appears to be binary and cannot be read as text` |

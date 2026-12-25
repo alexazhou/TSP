@@ -35,6 +35,8 @@ Use `list_dir` when you need to understand the structure of a directory or locat
 
 **Always ignored:** `.git`, `.DS_Store`
 
+**Also ignored — top-level `.gitignore`:** entries matched by the `.gitignore` in `dir_path` are omitted from `items` entirely (not even listed as hidden), and matching directories are not descended into when `recursive` is `true`. Standard `.gitignore` semantics apply — comments and blank lines, trailing `/` for directory-only rules, `*` / `?` / `**`, leading `!` to re-include, and the last matching rule wins (a file cannot be re-included while its parent directory is ignored). Only that single `.gitignore` is read: nested `.gitignore` files, `.git/info/exclude` and the global `core.excludesFile` are not consulted.
+
 ## Response
 
 ```json

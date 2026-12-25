@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"gTSP/src/api"
 	"github.com/bmatcuk/doublestar/v4"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 )
@@ -38,7 +40,7 @@ const (
 
 var GlobSchema = api.ToolDefinition{
 	Name:        "glob",
-	Description: "- Fast file pattern matching tool that works with any codebase size\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Returns matching file paths sorted by modification time, relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Output is capped: at most 200 matches and the whole result stays under 5KB; `truncated: true` means hits were cut off — narrow the pattern or `path`\n- Use this tool when you need to find files by name patterns\n- When you are doing an open ended search that may require multiple rounds of globbing and grepping, use the Agent tool instead\n- You can call multiple tools in a single response. It is always better to speculatively perform multiple searches in parallel if they are potentially useful.",
+	Description: "- Fast file pattern matching tool that works with any codebase size\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Returns matching file paths sorted by modification time, relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Respects the top-level `.gitignore` in the search directory: paths it ignores are excluded and ignored directories are not traversed\n- Output is capped: at most 200 matches and the whole result stays under 5KB; `truncated: true` means hits were cut off — narrow the pattern or `path`\n- Use this tool when you need to find files by name patterns\n- When you are doing an open ended search that may require multiple rounds of globbing and grepping, use the Agent tool instead\n- You can call multiple tools in a single response. It is always better to speculatively perform multiple searches in parallel if they are potentially useful.",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -88,6 +90,8 @@ func GlobHandler(ctx context.Context, session api.Session, params json.RawMessag
 	}
 
 	searchPattern := filepath.Join(absSearchDir, p.Pattern)
+	// 顶层 .gitignore（搜索起点这一层）：命中的文件不出现在结果里，命中的目录不下钻。
+	ignoreRules := loadGitignoreRules(absSearchDir)
 
 	opts := []doublestar.GlobOption{doublestar.WithFilesOnly()}
 	if !p.CaseSensitive {
@@ -98,7 +102,7 @@ func GlobHandler(ctx context.Context, session api.Session, params json.RawMessag
 		return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
 	}
 
-	matches, err := doublestar.FilepathGlob(searchPattern, opts...)
+	matches, err := globFiles(absSearchDir, searchPattern, ignoreRules, opts...)
 	if err != nil {
 		return nil, typedErr(api.ErrInvalidParams, "invalid glob pattern: %v", err)
 	}
@@ -160,4 +164,69 @@ func GlobHandler(ctx context.Context, session api.Session, params json.RawMessag
 	}
 
 	return GlobResult{Matches: relative, Truncated: truncated}, nil
+}
+
+// globFiles 与 doublestar.FilepathGlob 同语义（`absPattern` 是绝对路径形式的
+// pattern，结果也是绝对路径），但会剔除顶层 `.gitignore`（`rootDir` 这一层）
+// 忽略的路径，且被忽略的目录不会被下钻 —— 靠 gitignoreFS 在 ReadDir 层把被忽略
+// 的目录藏掉实现，不是拿到结果再筛（后者仍会钻进 node_modules 之类的大目录）。
+func globFiles(rootDir, absPattern string, rules *gitignoreRules, opts ...doublestar.GlobOption) ([]string, error) {
+	pattern := filepath.ToSlash(filepath.Clean(absPattern))
+	base, f := doublestar.SplitPattern(pattern)
+
+	if f == "" || f == "." || f == ".." {
+		// 与 FilepathGlob 的退化分支一致：pattern 里没有通配符，最多一个精确路径。
+		matches, err := doublestar.FilepathGlob(absPattern, opts...)
+		if err != nil {
+			return nil, err
+		}
+		return filterGitignored(rootDir, matches, rules), nil
+	}
+
+	if rules.hasRules() {
+		// `base` 是 pattern 里第一个通配符之前的字面量前缀，Glob 直接从它开始展开，
+		// 不会经过它上级目录的 ReadDir 过滤 —— 这里补一道：前缀本身落在被忽略的
+		// 目录里就什么都不返回。
+		if rel, relErr := filepath.Rel(rootDir, base); relErr == nil && rel != "." && rules.Ignored(rel, true) {
+			return nil, nil
+		}
+	}
+
+	var fsys fs.FS = os.DirFS(base)
+	if rules.hasRules() {
+		fsys = &gitignoreFS{base: fsys, baseDir: base, rootDir: rootDir, rules: rules}
+	}
+	hits, err := doublestar.Glob(fsys, f, opts...)
+	if err != nil {
+		return nil, err
+	}
+	matches := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		// 与 FilepathGlob 一致：用 path.Join 拼（pattern 已转成 `/` 形式），
+		// 最后再按系统分隔符还原。
+		matches = append(matches, filepath.FromSlash(path.Join(base, hit)))
+	}
+	return filterGitignored(rootDir, matches, rules), nil
+}
+
+// filterGitignored 把命中里被顶层 .gitignore 忽略的剔掉。遍历本身已经尽量不下钻
+// 被忽略的目录（gitignoreFS / 字面量前缀检查），这里兜住不经 ReadDir 的命中：
+// 不含通配符的 pattern（`src/app.log`）走的是 fs.Stat 存在性检查，不经过 ReadDir。
+func filterGitignored(rootDir string, matches []string, rules *gitignoreRules) []string {
+	if !rules.hasRules() || len(matches) == 0 {
+		return matches
+	}
+	kept := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if rel, relErr := filepath.Rel(rootDir, m); relErr == nil && rules.Ignored(rel, isDirPath(m)) {
+			continue
+		}
+		kept = append(kept, m)
+	}
+	return kept
+}
+
+func isDirPath(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }

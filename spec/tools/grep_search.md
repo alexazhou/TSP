@@ -45,6 +45,8 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 
 **Always skipped directories:** `.git/`, `.hg/`, `.svn/`, `node_modules/`, `__pycache__/`, `.venv/`, `venv/`, `.tox/`, `dist/`, `build/`, `.idea/`, `.vscode/`
 
+**Also skipped — top-level `.gitignore`:** files and directories matched by the `.gitignore` in `path` produce no matches, and matching directories are not descended into. Standard `.gitignore` semantics apply — comments and blank lines, trailing `/` for directory-only rules, `*` / `?` / `**`, leading `!` to re-include, and the last matching rule wins (a file cannot be re-included while its parent directory is ignored). Only that single `.gitignore` is read: nested `.gitignore` files, `.git/info/exclude` and the global `core.excludesFile` are not consulted.
+
 **Always skipped file types:** compiled/binary artifacts (`.pyc`, `.class`, `.o`, `.so`, `.exe`, …), archives (`.zip`, `.tar`, `.gz`, …), media (`.png`, `.jpg`, `.mp4`, …), documents (`.pdf`, `.docx`, …)
 
 ## Response

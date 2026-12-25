@@ -1,8 +1,8 @@
 package tools
 
 import (
-	"context"
 	"bufio"
+	"context"
 	"encoding/json"
 	"gTSP/src/api"
 	"github.com/bmatcuk/doublestar/v4"
@@ -43,7 +43,7 @@ type GrepSearchResult struct {
 
 var GrepSearchSchema = api.ToolDefinition{
 	Name:        "grep_search",
-	Description: "- High-performance code searching tool\n- Supports both literal strings and regular expressions\n- Provides context lines around matches to help understand code logic\n- Includes built-in safety limits for total matches and matches per file\n- Returns match file paths relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Use this tool when you need to find specific strings, patterns, or definitions across multiple files without reading them one by one\n- NOTE: Common build, dependency, and version control directories (e.g., .git, node_modules, dist, build, .venv) and binary/media file types are automatically excluded to improve performance and reduce noise.",
+	Description: "- High-performance code searching tool\n- Supports both literal strings and regular expressions\n- Provides context lines around matches to help understand code logic\n- Includes built-in safety limits for total matches and matches per file\n- Returns match file paths relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Respects the top-level `.gitignore` in the search directory: ignored files are not searched and ignored directories are not traversed\n- Use this tool when you need to find specific strings, patterns, or definitions across multiple files without reading them one by one\n- NOTE: Common build, dependency, and version control directories (e.g., .git, node_modules, dist, build, .venv) and binary/media file types are automatically excluded to improve performance and reduce noise.",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -168,6 +168,8 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 
 	result := GrepSearchResult{Matches: []MatchInfo{}}
 	count := 0
+	// 顶层 .gitignore（搜索起点这一层）：命中的文件不搜、命中的目录不下钻。
+	ignoreRules := loadGitignoreRules(searchDir)
 
 	err = filepath.Walk(searchDir, func(path string, info os.FileInfo, err error) error {
 		if ctx.Err() != nil {
@@ -176,6 +178,11 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 		if err != nil || info.IsDir() {
 			if info != nil && defaultSkipDirs[info.Name()] {
 				return filepath.SkipDir
+			}
+			if err == nil && info.IsDir() && path != searchDir {
+				if relDir, relErr := filepath.Rel(searchDir, path); relErr == nil && ignoreRules.Ignored(relDir, true) {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
@@ -189,6 +196,11 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 		matchRelPath := relPath
 		if relErr != nil {
 			matchRelPath = path
+		}
+
+		// 被顶层 .gitignore 忽略的文件不搜（被忽略的目录在上面已经 SkipDir）。
+		if relErr == nil && ignoreRules.Ignored(relPath, false) {
+			return nil
 		}
 
 		// File filtering: patterns without '/' match filename; patterns with '/' match relative path.

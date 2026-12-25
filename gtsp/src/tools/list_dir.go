@@ -52,7 +52,7 @@ var defaultIgnoreDirs = map[string]bool{
 
 var ListDirSchema = api.ToolDefinition{
 	Name:        "list_dir",
-	Description: "- Efficiently explores file system structure\n- Supports recursive listing with depth control\n- Default ignores common build/cache directories: .git, .venv, node_modules, __pycache__, .mypy_cache, dist, build, etc.\n- Pass ignore_patterns to add extra exclusions, or leave empty to use defaults only\n- Returns metadata like size, modification time, and type\n- Results are limited to 50 items by default; set limit to get more. If truncated=true, narrow your query\n- Use this tool when you need to understand the directory structure or find files in a specific path",
+	Description: "- Efficiently explores file system structure\n- Supports recursive listing with depth control\n- Default ignores common build/cache directories: .git, .venv, node_modules, __pycache__, .mypy_cache, dist, build, etc.\n- Respects the top-level `.gitignore` in `dir_path`: ignored entries are omitted and ignored directories are not traversed\n- Pass ignore_patterns to add extra exclusions, or leave empty to use defaults only\n- Returns metadata like size, modification time, and type\n- Results are limited to 50 items by default; set limit to get more. If truncated=true, narrow your query\n- Use this tool when you need to understand the directory structure or find files in a specific path",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -111,6 +111,9 @@ func ListDirHandler(ctx context.Context, session api.Session, params json.RawMes
 	}
 	p.Path = absPath
 
+	// 顶层 .gitignore（dir_path 这一层）：命中的条目不出现在列表里，目录也不再下钻。
+	ignoreRules := loadGitignoreRules(absPath)
+
 	result := ListDirResult{
 		Path:  p.Path,
 		Items: []FileInfo{},
@@ -126,7 +129,7 @@ func ListDirHandler(ctx context.Context, session api.Session, params json.RawMes
 		limit = defaultListDirLimit
 	}
 
-	err := walkDir(ctx, p.Path, p.Path, 0, maxDepth, limit, p.IgnorePatterns, &result.Items)
+	err := walkDir(ctx, p.Path, p.Path, 0, maxDepth, limit, p.IgnorePatterns, ignoreRules, &result.Items)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
@@ -148,7 +151,7 @@ func ListDirHandler(ctx context.Context, session api.Session, params json.RawMes
 	return result, nil
 }
 
-func walkDir(ctx context.Context, root, current string, currentDepth, maxDepth, limit int, ignorePatterns []string, items *[]FileInfo) error {
+func walkDir(ctx context.Context, root, current string, currentDepth, maxDepth, limit int, ignorePatterns []string, ignoreRules *gitignoreRules, items *[]FileInfo) error {
 	if len(*items) >= limit {
 		return nil
 	}
@@ -180,6 +183,12 @@ func walkDir(ctx context.Context, root, current string, currentDepth, maxDepth, 
 
 		relPath, _ := filepath.Rel(root, filepath.Join(current, entry.Name()))
 
+		// 顶层 .gitignore 命中的条目：既不出现在列表里，也不再下钻（比硬编码名单更
+		// 严格 —— 硬编码命中的条目是以 hidden 形式展示的）。
+		if ignoreRules.Ignored(relPath, entry.IsDir()) {
+			continue
+		}
+
 		if defaultIgnoreDirs[entry.Name()] {
 			*items = append(*items, FileInfo{
 				Path:   relPath,
@@ -210,7 +219,7 @@ func walkDir(ctx context.Context, root, current string, currentDepth, maxDepth, 
 
 		if entry.IsDir() && currentDepth < maxDepth {
 			// Subdirectory read errors stay ignored, as before; only cancellation propagates.
-			if err := walkDir(ctx, root, filepath.Join(current, entry.Name()), currentDepth+1, maxDepth, limit, ignorePatterns, items); err != nil && ctx.Err() != nil {
+			if err := walkDir(ctx, root, filepath.Join(current, entry.Name()), currentDepth+1, maxDepth, limit, ignorePatterns, ignoreRules, items); err != nil && ctx.Err() != nil {
 				return err
 			}
 		}

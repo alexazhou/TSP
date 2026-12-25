@@ -3,12 +3,14 @@ package unit_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"gTSP/src/tools"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGlobHandler_DoubleStar(t *testing.T) {
@@ -193,6 +195,111 @@ func TestGlobHandler_RelativeToPathArgument(t *testing.T) {
 		matches := call(t, tools.GlobParams{Pattern: "*.go"})
 		if len(matches) != 1 || matches[0] != "root.go" {
 			t.Fatalf("expected [root.go] relative to cwd, got %v", matches)
+		}
+	})
+}
+
+// TestGlobHandler_OutputCaps 钉死复合上限（Operator 2026-12-26）：
+// 一条 glob 结果必须同时满足「≤200 条」且「整个结果 JSON < 5KB」，
+// 被截断时 truncated=true；未被截断时不出 truncated 字段。
+func TestGlobHandler_OutputCaps(t *testing.T) {
+	run := func(t *testing.T, dir string, pattern string) tools.GlobResult {
+		t.Helper()
+		session := setupTestSession(dir)
+		raw, _ := json.Marshal(tools.GlobParams{Pattern: pattern, Path: dir})
+		res, err := tools.GlobHandler(context.Background(), session, raw)
+		if err != nil {
+			t.Fatalf("GlobHandler error: %v", err)
+		}
+		return res.(tools.GlobResult)
+	}
+
+	t.Run("超过200条时截到200条并标记 truncated", func(t *testing.T) {
+		dir := t.TempDir()
+		base := time.Now().Add(-time.Hour)
+		for i := 0; i < 250; i++ {
+			p := filepath.Join(dir, fmt.Sprintf("f%03d.txt", i))
+			if err := os.WriteFile(p, []byte("x"), 0644); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			// i 越大越新：截断必须保留最新的那批
+			mt := base.Add(time.Duration(i) * time.Second)
+			if err := os.Chtimes(p, mt, mt); err != nil {
+				t.Fatalf("chtimes: %v", err)
+			}
+		}
+		got := run(t, dir, "*.txt")
+		if !got.Truncated {
+			t.Fatalf("expected truncated=true, got false (matches=%d)", len(got.Matches))
+		}
+		if len(got.Matches) != 200 {
+			t.Fatalf("expected 200 matches, got %d", len(got.Matches))
+		}
+		has := map[string]bool{}
+		for _, m := range got.Matches {
+			has[m] = true
+		}
+		if !has["f249.txt"] {
+			t.Errorf("newest file f249.txt missing from truncated result")
+		}
+		if has["f000.txt"] {
+			t.Errorf("oldest file f000.txt should have been cut")
+		}
+		encoded, err := json.Marshal(got)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if len(encoded) >= 5000 {
+			t.Errorf("serialized result is %d bytes, want < 5000", len(encoded))
+		}
+	})
+
+	t.Run("长路径时在5KB前截断（未到200条）", func(t *testing.T) {
+		dir := t.TempDir()
+		// 每条 ~77 字节，100 条 ~7.7KB > 5KB，必先触到字节上限
+		for i := 0; i < 100; i++ {
+			sub := filepath.Join(dir, fmt.Sprintf("directory-with-a-rather-long-name-%02d", i))
+			if err := os.MkdirAll(sub, 0755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			name := fmt.Sprintf("file-with-a-rather-long-name-%02d.txt", i)
+			if err := os.WriteFile(filepath.Join(sub, name), []byte("x"), 0644); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+		}
+		got := run(t, dir, "**/*.txt")
+		if !got.Truncated {
+			t.Fatalf("expected truncated=true, got false (matches=%d)", len(got.Matches))
+		}
+		if len(got.Matches) == 0 || len(got.Matches) >= 100 {
+			t.Fatalf("expected partial matches (0<n<100), got %d", len(got.Matches))
+		}
+		encoded, err := json.Marshal(got)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if len(encoded) >= 5000 {
+			t.Errorf("serialized result is %d bytes, want < 5000", len(encoded))
+		}
+	})
+
+	t.Run("小结果不截断且不输出 truncated 字段", func(t *testing.T) {
+		dir := t.TempDir()
+		for i := 0; i < 5; i++ {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("a%d.txt", i)), []byte("x"), 0644); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+		}
+		got := run(t, dir, "*.txt")
+		if got.Truncated {
+			t.Fatalf("expected truncated=false, got true")
+		}
+		if len(got.Matches) != 5 {
+			t.Fatalf("expected 5 matches, got %d", len(got.Matches))
+		}
+		encoded, _ := json.Marshal(got)
+		if strings.Contains(string(encoded), "truncated") {
+			t.Errorf("truncated should be omitted when false: %s", encoded)
 		}
 	})
 }

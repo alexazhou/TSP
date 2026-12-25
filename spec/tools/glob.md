@@ -46,15 +46,22 @@ Use `glob` when you know the naming convention of the files you're looking for (
 {
     "id": "1",
     "type": "result",
-    "result": [
-        "src/main.go",
-        "src/api/dispatcher.go",
-        "src/tools/read_file.go"
-    ]
+    "result": {
+        "matches": [
+            "src/main.go",
+            "src/api/dispatcher.go",
+            "src/tools/read_file.go"
+        ],
+        "truncated": true
+    }
 }
 ```
 
-The result is a JSON array of file paths **relative to the `path` argument** (`path` defaults to the workspace root, so paths are relative to it), or an empty array `[]` if no files match. Paths are never absolute; a pattern that walks outside `path` yields a relative path containing `..` (e.g. `../main.go`). This matches the `path` convention of [`list_dir`](./list_dir.md) and keeps results independent of where the workspace is mounted.
+The result is an object with `matches` — an array of file paths **relative to the `path` argument** (`path` defaults to the workspace root, so paths are relative to it) — or an empty array `[]` if no files match. Paths are never absolute; a pattern that walks outside `path` yields a relative path containing `..` (e.g. `../main.go`). This matches the `path` convention of [`list_dir`](./list_dir.md) and keeps results independent of where the workspace is mounted.
+
+### Output Caps
+
+Results are sorted by modification time (newest first) and capped: at most **200** matches, and the whole serialized result stays under **5KB**. When hits are cut off by either cap, the response carries `"truncated": true` (the field is omitted when the result is complete). Narrow the `pattern` or `path` to see the rest.
 
 ## Error Cases
 

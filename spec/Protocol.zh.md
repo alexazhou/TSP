@@ -198,7 +198,7 @@ Authorization: Bearer <token>
 | `error` | string \| object | 人类可读的描述，或复杂错误的结构化详情。 |
 
 ```json
-{"operation_id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go"}
+{"operation_id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go (directory exists: /workspace/src)"}
 ```
 
 当 JSON 解析失败（`protocol/parse_error`）时，无法提取 `id`，设为 `null`。客户端必须通过 `code` 而非 `id` 识别这些响应。

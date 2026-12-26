@@ -67,6 +67,8 @@ Results are sorted by modification time (newest first) and capped: at most **200
 
 The **top-level `.gitignore`** of the search directory (the `path` argument, or the working directory when `path` is omitted) is honored: files it ignores never appear in `matches`, and directories it ignores are not descended into. Standard `.gitignore` semantics apply — comments and blank lines, trailing `/` for directory-only rules, `*` / `?` / `**`, leading `!` to re-include, and the last matching rule wins (a file cannot be re-included while its parent directory is ignored). Only that single `.gitignore` is read: nested `.gitignore` files, `.git/info/exclude` and the global `core.excludesFile` are not consulted. Ignored files are excluded before the output caps are applied, so they do not consume the 200-match / 5KB budget.
 
+**Always skipped — `.git`:** `.git` directories are always skipped regardless of `.gitignore` (matching `list_dir` / `grep_search`): files under any `.git` directory are never returned, and a `path` that points inside a `.git` directory yields no matches. No other hard-coded directories (e.g. `node_modules`, `dist`, `build`) are skipped by `glob`.
+
 ## Error Cases
 
 | Condition | Error code | Error message |

@@ -198,7 +198,7 @@ Sent when the server cannot execute the request.
 | `error` | string \| object | Human-readable description, or structured detail for complex errors. |
 
 ```json
-{"operation_id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go"}
+{"operation_id":"req-1","type":"error","code":"resource/not_found","error":"file not found: src/missing.go (directory exists: /workspace/src)"}
 ```
 
 When JSON parsing fails (`protocol/parse_error`), the `operation_id` cannot be extracted and is set to `null`. Clients MUST identify these responses by `code` rather than `operation_id`.

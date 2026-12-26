@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,6 +69,81 @@ func callGlob(t *testing.T, dir, pattern string) tools.GlobResult {
 		t.Fatalf("GlobHandler(%q) error: %v", pattern, err)
 	}
 	return res.(tools.GlobResult)
+}
+
+// glob 始终不返回 `.git` 目录及其下文件（与 list_dir / grep_search 的 `.git`
+// 口径一致，不依赖 .gitignore）；且只加 `.git`，其它硬编码目录不扩到 glob。
+func TestGlob_AlwaysSkipsGitDir(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		".git/config":          "x",
+		".git/objects/ab/cdef": "x",
+		".git/HEAD":            "ref: refs/heads/main\n",
+		"src/main.go":          "package main\n",
+		"docs/a.md":            "doc\n",
+		"sub/.git/config":      "x",
+		"sub/keep.txt":         "keep\n",
+	})
+
+	t.Run("无 .gitignore 时也不返回 .git 及其下文件（含嵌套 .git）", func(t *testing.T) {
+		got := sortedCopy(callGlob(t, dir, "**/*").Matches)
+		want := sortedCopy([]string{"docs/a.md", "src/main.go", "sub/keep.txt"})
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+		for _, m := range got {
+			if strings.Contains(filepath.ToSlash(m), ".git/") {
+				t.Errorf("path under .git must not be returned: %q", m)
+			}
+		}
+	})
+
+	t.Run("pattern 指名 .git 也不返回", func(t *testing.T) {
+		for _, pattern := range []string{".git/*", ".git/**", ".git/**/*", ".git/config", "**/.git/**/*", "sub/.git/*"} {
+			if got := callGlob(t, dir, pattern).Matches; len(got) != 0 {
+				t.Errorf("pattern %q: expected no matches under .git, got %v", pattern, got)
+			}
+		}
+	})
+
+	t.Run("搜索起点是 .git 或其子目录：直接空结果", func(t *testing.T) {
+		for _, p := range []string{filepath.Join(dir, ".git"), filepath.Join(dir, ".git", "objects")} {
+			if got := callGlob(t, p, "**/*").Matches; len(got) != 0 {
+				t.Errorf("path %q: expected no matches, got %v", p, got)
+			}
+		}
+	})
+
+	t.Run("与顶层 .gitignore 叠加：.git 仍始终跳过", func(t *testing.T) {
+		dir3 := t.TempDir()
+		writeTree(t, dir3, map[string]string{
+			".gitignore":  "*.log\n",
+			".git/config": "x",
+			"app.log":     "x",
+			"main.go":     "x",
+		})
+		got := sortedCopy(callGlob(t, dir3, "**/*").Matches)
+		want := sortedCopy([]string{".gitignore", "main.go"})
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("只加 .git：node_modules / dist / build 仍返回", func(t *testing.T) {
+		dir2 := t.TempDir()
+		writeTree(t, dir2, map[string]string{
+			".git/config":               "x",
+			"node_modules/pkg/index.js": "x",
+			"dist/out.js":               "x",
+			"build/b.js":                "x",
+			"main.go":                   "x",
+		})
+		got := sortedCopy(callGlob(t, dir2, "**/*").Matches)
+		want := sortedCopy([]string{"build/b.js", "dist/out.js", "main.go", "node_modules/pkg/index.js"})
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v (only .git may be hard-coded skipped in glob)", got, want)
+		}
+	})
 }
 
 func TestGlob_TopLevelGitignore(t *testing.T) {

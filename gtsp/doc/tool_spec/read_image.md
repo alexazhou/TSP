@@ -30,11 +30,15 @@
 ## 6. 错误处理
 | 条件 | 错误信息 |
 |---|---|
-| 文件不存在 | `file not found: <path>` |
+| 路径中间某段不是目录（该段是普通文件） | `path component is not a directory: <non-dir path> (requested path: <absolute path>)` |
+| 上级目录不存在 | `parent directory not found: <first-missing-dir> (requested path: <absolute path>)` |
+| 目录存在、文件不存在 | `file not found: <path> (directory exists: <dir>)` |
 | 路径是目录 | `path is a directory: <path>` |
 | 不支持格式 | `unsupported image format: <path> (supported: png, jpeg, gif, webp, bmp)` |
 | 文件超限 | `image file is too large (<N> bytes, max <M> bytes). Please compress the image and try again` |
 | 越界访问 | `security error: path "..." is outside of workspace root "..."` |
+
+前三种都返回 `resource/not_found`，以开头短语区分。
 
 ## 7. host 侧接入约定（V25）
 TSP 侧只返回 base64 + 元数据，host 侧负责：

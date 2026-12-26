@@ -40,3 +40,16 @@
 > **edit 提示**：行号前缀仅用于引用定位。调用 `edit` 时，`old_string` 使用**不带前缀**的纯净文本。
 >
 > **截断提示**：全量读取大文件后，`content` 末尾会追加一行说明（如 `... (file truncated: first 1024 of 51200 bytes shown; ...)`），模型应据此改用 `start_line`/`end_line` 或 `grep_search` 分页。
+
+## 5. 错误处理
+| 条件 | 错误信息 |
+|---|---|
+| 路径中间某段不是目录（该段是普通文件） | `path component is not a directory: <non-dir path> (requested path: <absolute path>)` |
+| 上级目录不存在 | `parent directory not found: <first-missing-dir> (requested path: <absolute path>)` |
+| 目录存在、文件不存在 | `file not found: <path> (directory exists: <dir>)` |
+| 路径是目录 | `path is a directory: <path>` |
+| 文件超 16MB | `file is too large (<N> bytes, max 16777216 bytes); use 'grep_search' or shell tools instead` |
+| 二进制 / 非法编码 | `file appears to be binary and cannot be read as text` 等 `resource/unsupported_format` |
+| 越界访问 | `security error: path "..." is outside of workspace root "..."` |
+
+前三种都返回 `resource/not_found`，以开头短语区分：`path component is not a directory:` 指路径中间那段是普通文件（不是缺目录，也不是缺文件）。

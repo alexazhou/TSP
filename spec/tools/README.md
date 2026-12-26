@@ -32,6 +32,7 @@ All tools return an [Error Response](../Protocol.md#26-error-response) on failur
 | Condition | Error code | Error message |
 |---|---|---|
 | Path outside workspace | `security/sandbox_denied` | `security error: path "..." is outside of workdir root "..."` |
+| Path component is not a directory | `resource/not_found` | `path component is not a directory: <non-dir path> (requested path: <absolute path>)` — a middle segment of the path is a regular file, not a directory |
 | Parent directory not found | `resource/not_found` | `parent directory not found: <first-missing-dir> (requested path: <absolute path>)` — `<first-missing-dir>` is the first directory, walking down from the path root, that does not exist |
 | File not found (directory exists) | `resource/not_found` | `file not found: <path> (directory exists: <dir>)` |
 | Path is a directory | `resource/is_directory` | `path is a directory: <path>` |

@@ -137,7 +137,7 @@ func ReadImageHandler(ctx context.Context, session api.Session, params json.RawM
 	// Stat first: reject oversized files before reading any bytes.
 	info, err := os.Stat(absPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isPathMissingErr(err) {
 			return nil, notFoundErr(p.FilePath, absPath)
 		}
 		return nil, classifiedErr(err, "error opening file: %v", err)

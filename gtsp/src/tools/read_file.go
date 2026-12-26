@@ -155,7 +155,7 @@ func ReadFileHandler(ctx context.Context, session api.Session, params json.RawMe
 
 	f, err := os.Open(absPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isPathMissingErr(err) {
 			return nil, notFoundErr(p.Path, absPath)
 		}
 		return nil, classifiedErr(err, "error opening file: %v", err)

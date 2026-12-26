@@ -81,6 +81,7 @@ The returned `content` is line-numbered: each line is prefixed with its 1-based 
 
 | Condition | Error code | Error message |
 |---|---|---|
+| Path component is not a directory | `resource/not_found` | `path component is not a directory: <non-dir path> (requested path: <absolute path>)` — a middle segment of the path is a regular file, not a directory |
 | Parent directory not found | `resource/not_found` | `parent directory not found: <first-missing-dir> (requested path: <absolute path>)` — `<first-missing-dir>` is the first directory, walking down from the path root, that does not exist |
 | File not found (directory exists) | `resource/not_found` | `file not found: <path> (directory exists: <dir>)` |
 | Path is a directory | `resource/is_directory` | `path is a directory: <path>` |

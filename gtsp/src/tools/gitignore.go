@@ -103,7 +103,7 @@ func trimGitignoreTrailingSpaces(line string) string {
 }
 
 // hasRules 报告是否有可用的规则（没有 .gitignore 或全是注释/空行时为 false，
-// 调用方可以据此跳过过滤，省掉没有必要时的一层包装）。
+// Ignored 据此短路返回 false）。
 func (g *gitignoreRules) hasRules() bool {
 	return g != nil && len(g.rules) > 0
 }
@@ -158,14 +158,15 @@ func (g *gitignoreRules) matchPath(rel string, isDir bool) bool {
 	return ignored
 }
 
-// gitignoreFS 是给 doublestar.Glob 用的 fs.FS 包装：ReadDir 时把被 `.gitignore`
-// 忽略的条目滤掉 —— doublestar 展开目录靠的正是 ReadDir，所以被忽略的目录不会被
-// 下钻（既省遍历，也保证其下文件不出现）。
+// gitignoreFS 是给 doublestar.Glob 用的 fs.FS 包装：ReadDir 时把 ignored 谓词
+// 命中的条目滤掉 —— doublestar 展开目录靠的正是 ReadDir，所以被滤掉的目录不会
+// 被下钻（既省遍历，也保证其下文件不出现）。谓词由调用方提供（glob 是
+// 「`.git` 始终跳过 + 顶层 `.gitignore`」，见 globPathIgnored）。
 type gitignoreFS struct {
 	base    fs.FS  // os.DirFS(baseDir)
 	baseDir string // fs 的 "." 对应的磁盘路径
 	rootDir string // 搜索起点（.gitignore 所在层）
-	rules   *gitignoreRules
+	ignored func(rel string, isDir bool) bool
 }
 
 // rel 把 fs 内的绝对路径换算成相对 rootDir 的路径；不在 rootDir 之下的返回 false
@@ -186,7 +187,7 @@ func (g *gitignoreFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	dirAbs := filepath.Join(g.baseDir, filepath.FromSlash(name))
 	kept := make([]fs.DirEntry, 0, len(entries))
 	for _, entry := range entries {
-		if rel, ok := g.rel(filepath.Join(dirAbs, entry.Name())); ok && g.rules.Ignored(rel, entry.IsDir()) {
+		if rel, ok := g.rel(filepath.Join(dirAbs, entry.Name())); ok && g.ignored(rel, entry.IsDir()) {
 			continue
 		}
 		kept = append(kept, entry)

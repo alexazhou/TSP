@@ -106,7 +106,10 @@ func TestProcess_TimeoutAndBackground(t *testing.T) {
 		}
 		if data, err := os.ReadFile(filepath.Join(s.workdir, pidFile)); err == nil && len(data) > 0 {
 			pids := readPIDFile(t, filepath.Join(s.workdir, pidFile))
-			if surv := osSurvivors(t, pids); len(surv) > 0 {
+			// 与 cleanupKillAndWait 同口径：SIGKILL 投递到真的被 reap 之间有个短暂窗口
+			// （CI 负载高时可达几十到上百毫秒），直接 osSurvivors 会把它误判成孤儿；
+			// waitForNoSurvivors 给 2s 宽限，真泄漏仍会超时失败。
+			if surv := waitForNoSurvivors(t, pids, 2*time.Second); len(surv) > 0 {
 				t.Fatalf("descendant survived timeout kill: %v", surv)
 			}
 		}

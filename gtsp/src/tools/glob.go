@@ -204,14 +204,15 @@ func hasSkippedDirSegment(rel string) bool {
 
 // globSearchDirInSkippedDir 报告搜索起点是否落在 `.git` 目录内（其自身或其
 // 子目录）：这种搜索直接给空结果，保证 `.git` 下文件永不出现。按工作区根的
-// 相对路径判断，沙箱外 / 无法求相对路径时退化为只看最后一段目录名。
+// 相对路径判断；无法求相对路径（Windows 跨盘符、沙箱外）时退化为按绝对路径的
+// 各目录段判断（只看最后一段会漏掉 `.git` 的子目录，如 `.git/objects`）。
 func globSearchDirInSkippedDir(absDir string) bool {
 	if root := api.GetWorkdirRoot(); root != "" {
 		if rel, err := filepath.Rel(root, absDir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return hasSkippedDirSegment(rel)
 		}
 	}
-	return globAlwaysSkipDirs[filepath.Base(absDir)]
+	return hasSkippedDirSegment(filepath.Clean(absDir))
 }
 
 // globFiles 与 doublestar.FilepathGlob 同语义（`absPattern` 是绝对路径形式的

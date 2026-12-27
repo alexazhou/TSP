@@ -60,6 +60,17 @@ func sortedCopy(in []string) []string {
 	return out
 }
 
+// slashAll 把路径统一成 `/` 分隔。glob 返回的 matches 和 list_dir 的 items[].path
+// 一样是**平台原生分隔符**（Windows 下是 `\`），断言前统一成 `/` 再比，
+// 避免 `\` 与 `/` 的字面差异把功能判据变成平台判据。
+func slashAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, p := range in {
+		out[i] = filepath.ToSlash(p)
+	}
+	return out
+}
+
 func callGlob(t *testing.T, dir, pattern string) tools.GlobResult {
 	t.Helper()
 	s := setupTestSession(dir)
@@ -86,7 +97,7 @@ func TestGlob_AlwaysSkipsGitDir(t *testing.T) {
 	})
 
 	t.Run("无 .gitignore 时也不返回 .git 及其下文件（含嵌套 .git）", func(t *testing.T) {
-		got := sortedCopy(callGlob(t, dir, "**/*").Matches)
+		got := sortedCopy(slashAll(callGlob(t, dir, "**/*").Matches))
 		want := sortedCopy([]string{"docs/a.md", "src/main.go", "sub/keep.txt"})
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("got %v, want %v", got, want)
@@ -138,7 +149,7 @@ func TestGlob_AlwaysSkipsGitDir(t *testing.T) {
 			"build/b.js":                "x",
 			"main.go":                   "x",
 		})
-		got := sortedCopy(callGlob(t, dir2, "**/*").Matches)
+		got := sortedCopy(slashAll(callGlob(t, dir2, "**/*").Matches))
 		want := sortedCopy([]string{"build/b.js", "dist/out.js", "main.go", "node_modules/pkg/index.js"})
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("got %v, want %v (only .git may be hard-coded skipped in glob)", got, want)
@@ -160,7 +171,7 @@ func TestGlob_TopLevelGitignore(t *testing.T) {
 	t.Run("被忽略目录下的文件不返回", func(t *testing.T) {
 		got := callGlob(t, dir, "**/*").Matches
 		want := sortedCopy([]string{".gitignore", "keep.log", "docs/readme.md", "src/main.go"})
-		gotSorted := sortedCopy(got)
+		gotSorted := sortedCopy(slashAll(got))
 		if !reflect.DeepEqual(gotSorted, want) {
 			t.Errorf("got %v, want %v", gotSorted, want)
 		}

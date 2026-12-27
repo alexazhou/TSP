@@ -123,7 +123,7 @@ func TestDefect4_TimeoutBackgroundOutputIsTruncated(t *testing.T) {
 	// 2000 行 * ~40 B ≈ 80 KB（> 50 KB 上限，< 256 KB 旧缓冲上限），然后挂住等超时。
 	params := json.RawMessage(`{
 		"command": "i=0; while [ $i -lt 2000 ]; do echo \"-------------------------------- padding line $i\"; i=$((i+1)); done; sleep 30",
-		"task_timeout": 1
+		"timeout": 1
 	}`)
 	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {

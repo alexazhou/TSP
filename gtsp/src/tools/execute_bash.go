@@ -13,7 +13,7 @@ import (
 // ExecuteBashParams defines input for execute_bash
 type ExecuteBashParams struct {
 	Command         string `json:"command"`
-	TaskTimeout     int    `json:"task_timeout,omitempty"`      // Timeout in seconds; 0 or omitted uses default (180s)
+	Timeout         int    `json:"timeout,omitempty"`           // Timeout in seconds; 0 or omitted uses default (180s)
 	TimeoutAction   string `json:"timeout_action,omitempty"`    // "background" (default) | "kill"
 	RunInBackground bool   `json:"run_in_background,omitempty"` // Always run as background process
 	Description     string `json:"description,omitempty"`       // Audit description
@@ -68,7 +68,7 @@ var ExecuteBashSchema = api.ToolDefinition{
 				// 当字面量原样输出，不报错）。写错 shell 名称等于给出错误契约。
 				"description": ShellCommandDescription(),
 			},
-			"task_timeout": map[string]interface{}{
+			"timeout": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
 				"description":           "Optional: Timeout in seconds (default 180s). When the command exceeds this timeout, the action taken depends on 'timeout_action'. Set to 0 to use the default timeout. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
@@ -78,16 +78,16 @@ var ExecuteBashSchema = api.ToolDefinition{
 				// enum 里显式保留 null：该字段传 null 时 handler 取零值 ""（等同省略，
 				// 走 background 默认），与 type 的可空声明保持一致；否则 null 会被 enum 单独拒掉。
 				"enum":        []interface{}{"background", "kill", nil},
-				"description": "Optional: Action to take when task_timeout expires. 'background' (default) promotes the process to background and returns a process_id. 'kill' terminates the process and returns partial output.",
+				"description": "Optional: Action to take when timeout expires. 'background' (default) promotes the process to background and returns a process_id. 'kill' terminates the process and returns partial output.",
 			},
 			"run_in_background": map[string]interface{}{
 				"type": []interface{}{"boolean", "null"},
-				// 这里不能说「等价于 task_timeout=0 + timeout_action=background」：
-				// task_timeout<=0 在代码里会被改成默认 180s（见 handler），命令要跑满
-				// 180s 才提升。实测 `{"command":"sleep 3","task_timeout":0,
+				// 这里不能说「等价于 timeout=0 + timeout_action=background」：
+				// timeout<=0 在代码里会被改成默认 180s（见 handler），命令要跑满
+				// 180s 才提升。实测 `{"command":"sleep 3","timeout":0,
 				// "timeout_action":"background"}` 阻塞 3.04s 后返回 ExecuteBashResult，
 				// 而 run_in_background:true 是 0.01s 返回 BashBackgroundResult。
-				"description": "Optional: Start the process immediately in the background and return a process_id right away, without waiting. Unlike setting task_timeout=0 (which falls back to the default 180s and only promotes to background if the command is still running then), this never blocks. Defaults to false.",
+				"description": "Optional: Start the process immediately in the background and return a process_id right away, without waiting. Unlike setting timeout=0 (which falls back to the default 180s and only promotes to background if the command is still running then), this never blocks. Defaults to false.",
 			},
 			"description": map[string]interface{}{
 				"type":        []interface{}{"string", "null"},
@@ -100,7 +100,7 @@ var ExecuteBashSchema = api.ToolDefinition{
 }
 
 const (
-	defaultTaskTimeout = 180 // Default timeout in seconds
+	defaultTimeout = 180 // Default timeout in seconds
 )
 
 // executeBashDescription 拼出工具描述。
@@ -112,9 +112,9 @@ func executeBashDescription() string {
 		"- Shell: " + pal.ShellDescription() + "\n" +
 		"- Paths: " + pal.PathNotes() + "\n" +
 		"- Three execution modes:\n" +
-		"  1. Synchronous, kill on timeout (timeout_action: \"kill\"): waits up to task_timeout seconds (default 180s); returns the result if the command finishes, otherwise kills the process group and returns partial output\n" +
-		"  2. Synchronous, background on timeout (timeout_action: \"background\", default): waits up to task_timeout seconds (default 180s); returns the result if the command finishes, otherwise promotes the still-running process to background and returns a process_id\n" +
-		"  3. Asynchronous (run_in_background: true): starts the command immediately in the background and returns a process_id without waiting (task_timeout and timeout_action are ignored)\n" +
+		"  1. Synchronous, kill on timeout (timeout_action: \"kill\"): waits up to timeout seconds (default 180s); returns the result if the command finishes, otherwise kills the process group and returns partial output\n" +
+		"  2. Synchronous, background on timeout (timeout_action: \"background\", default): waits up to timeout seconds (default 180s); returns the result if the command finishes, otherwise promotes the still-running process to background and returns a process_id\n" +
+		"  3. Asynchronous (run_in_background: true): starts the command immediately in the background and returns a process_id without waiting (timeout and timeout_action are ignored)\n" +
 		"- Synchronous mode leftover descendants: if descendant processes forked by the command (e.g., '&' or daemons) are still running after the command exits, they are NOT automatically terminated; the result will include process_id, leftover_processes, and a message so you can terminate them with process_stop or inspect them with process_output (unclaimed processes persist until server shutdown)\n" +
 		"- Prefer run_in_background: true for intentionally long-running tasks (such as starting servers or listening on ports)\n" +
 		"- Use process_output to poll or wait for background process completion\n" +
@@ -207,9 +207,9 @@ func ExecuteBashHandler(ctx context.Context, session api.Session, params json.Ra
 	}
 
 	// Determine timeout (default 180s)
-	timeout := p.TaskTimeout
+	timeout := p.Timeout
 	if timeout <= 0 {
-		timeout = defaultTaskTimeout
+		timeout = defaultTimeout
 	}
 
 	// Determine timeout action (default "background")

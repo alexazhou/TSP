@@ -275,9 +275,9 @@ shasum -a 256 "<path>/gtsp-darwin-arm64"  # 仅在明确同一分发链路内可
 ## 3. 值得保留的写法（不要改回去）
 
 - `process_output.timeout` 那条是全篇最好的描述：`Defaults to 30000, max 60000. Note: actual effective wait time is also limited by the client's transport request timeout (typically 30-65s); if you need to wait longer, use block:false and poll repeatedly.` —— 把「参数上限受外部约束」这个隐性事实写明了，我照着用没踩坑。
-- `execute_bash` 三种执行模式的分段 + 「`run_in_background:true` 忽略 `task_timeout`/`timeout_action`」写得清楚，无歧义。
+- `execute_bash` 三种执行模式的分段 + 「`run_in_background:true` 忽略 `timeout`/`timeout_action`」写得清楚，无歧义。
 - `process_output` 里「`process_id` 只在转后台时返回，同步完成的命令没有」这条边界写得很好，直接避免了一次「拿不存在的 id 去查」。 —— **⚠ 已过时（复核基线 `dad259f`）**：`5e46f2b` 之后同步运行退出但留下后代也会交接 `process_id`，这条边界已不成立，见文首复核表「附带发现 2」。
-- `task_timeout` 的「设为 0 表示用默认值，不是 0=立即后台」——括号里的澄清正是防止误用的范本。
+- `timeout` 的「设为 0 表示用默认值，不是 0=立即后台」——括号里的澄清正是防止误用的范本。
 
 ---
 
@@ -344,7 +344,7 @@ shasum -a 256 "<path>/gtsp-darwin-arm64"  # 仅在明确同一分发链路内可
 本文初稿的表述「同步看到头+尾、后台只有尾」**不准确**，按开发指正修正：
 
 - `process_output` 默认返回**尾部**（最后 1000 行 / 50 KB），但可通过 `stdout_offset=0`（重读缓冲区仍保留的部分）或 `tail_lines` 拿到头部内容 —— **默认是尾，不是只能拿尾**。
-- `execute_bash` 的 Head+Tail 不限于「纯同步完成」：`task_timeout` 提升为后台时返回的那份快照同样是 Head+Tail。
+- `execute_bash` 的 Head+Tail 不限于「纯同步完成」：`timeout` 提升为后台时返回的那份快照同样是 Head+Tail。
 - 真正需要点明的差异只有一句：两个工具的**默认**取样区间不同，描述之间缺交叉引用。
 
 ### 6.5 本节未做的事

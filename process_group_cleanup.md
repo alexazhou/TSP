@@ -21,7 +21,7 @@
 |------|------|
 | 16:19:50 | Agent 用 write_file 写入 `load230.sh`。脚本第 38 行 fork 8 个忙等子进程，第 39 行 `LOADPIDS=$(jobs -p)` 收集 PID，第 47 行 `kill $LOADPIDS` 清理 |
 | 16:19:56 | **第 1 次** execute_bash：`bash load230.sh 2>&1 \| tail -25`。正常执行完毕，`kill` 生效（stdout 记录 8 条 `Terminated`），**无泄漏** |
-| 16:20:58 | **第 2 次** execute_bash：`bash load230.sh 2>&1 \| head -12`，`timeout_action: kill`，`task_timeout: 600` |
+| 16:20:58 | **第 2 次** execute_bash：`bash load230.sh 2>&1 \| head -12`，`timeout_action: kill`，`timeout: 600` |
 | 16:21:30 | 该调用仅 32 秒即返回：`head -12` 读满退出，脚本向已关闭的管道写 stdout 收到 SIGPIPE **中途死亡**，未执行到第 49 行清理 |
 | — | 脚本死后，8 个忙等子进程孤儿化（PPID→1），与 gtsp 的进程树关系断裂，持续空转 |
 | 19:15:03 | Agent 自己通过 `ps` 发现残留，执行 `pkill -f "bash load230.sh"` 清理，问题解除 |

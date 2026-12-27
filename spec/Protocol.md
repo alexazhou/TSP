@@ -466,7 +466,7 @@ Clients that cannot handle out-of-order responses SHOULD use a single in-flight 
 By default, `execute_bash` blocks until the command exits. A process becomes a **background process** in two ways:
 
 - **Explicit:** Set `run_in_background: true` to return `process_id` immediately without waiting.
-- **Automatic:** When a command does not exit within `task_timeout` seconds (default: 10), the server promotes it automatically, returns a result with `process_id`, and emits a `process/pending` event.
+- **Automatic:** When a command does not exit within `timeout` seconds (default: 10), the server promotes it automatically, returns a result with `process_id`, and emits a `process/pending` event.
 
 The caller uses `process_output` to retrieve output and check completion status, `process_stop` to terminate the process, and `process_list` to list all currently active background processes.
 
@@ -491,7 +491,7 @@ The caller uses `process_output` to retrieve output and check completion status,
 ```
 Client                                          Server
   │── execute_bash (long command) ─────────-──────►│
-  │                          (task_timeout passes) │
+  │                          (timeout passes)      │
   │◄── result {process_id, status:"running", ...} ─│
   │◄── event  {process/pending, data:{process_id}} ┤
   │                                                │

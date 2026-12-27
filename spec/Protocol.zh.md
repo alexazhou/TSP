@@ -466,7 +466,7 @@ Client                Server
 默认情况下，`execute_bash` 会阻塞直到命令退出。进程通过两种方式成为**后台进程**：
 
 - **显式：** 设置 `run_in_background: true`，立即返回 `process_id`，不等待。
-- **自动：** 当命令在 `task_timeout` 秒（默认：10）内未退出时，服务器自动提升它，返回包含 `process_id` 的结果，并发出 `process/pending` 事件。
+- **自动：** 当命令在 `timeout` 秒（默认：10）内未退出时，服务器自动提升它，返回包含 `process_id` 的结果，并发出 `process/pending` 事件。
 
 调用者使用 `process_output` 获取输出并检查完成状态，使用 `process_stop` 终止进程，使用 `process_list` 列出当前活跃的后台进程。
 
@@ -491,7 +491,7 @@ Client                Server
 ```
 Client                                          Server
   │── execute_bash (long command) ─────────-──────►│
-  │                          (task_timeout passes) │
+  │                          (timeout passes)      │
   │◄── result {process_id, status:"running", ...} ─│
   │◄── event  {process/pending, data:{process_id}} ┤
   │                                                │

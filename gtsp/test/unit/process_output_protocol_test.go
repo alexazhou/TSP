@@ -529,8 +529,8 @@ func TestProcessOutputBlockHonorsAbsoluteDeadlineWithLeftover(t *testing.T) {
 	session := setupShellTestSession()
 
 	raw, err := json.Marshal(map[string]interface{}{
-		"command":      "sleep 25 & echo handed_over",
-		"task_timeout": 10,
+		"command": "sleep 25 & echo handed_over",
+		"timeout": 10,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -578,8 +578,8 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 
 	t.Run("handover", func(t *testing.T) {
 		raw, _ := json.Marshal(map[string]interface{}{
-			"command":      "sleep 20 & echo handed_over",
-			"task_timeout": 10,
+			"command": "sleep 20 & echo handed_over",
+			"timeout": 10,
 		})
 		res, err := tools.ExecuteBashHandler(context.Background(), session, raw)
 		if err != nil {
@@ -602,8 +602,8 @@ func TestExecuteBashHandoverAndBackgroundOffsets(t *testing.T) {
 
 	t.Run("timeout_promotion_reports_offsets_and_truncation", func(t *testing.T) {
 		raw, _ := json.Marshal(map[string]interface{}{
-			"command":      `i=0; while [ $i -lt 3000 ]; do printf 'L%06d\n' $i; i=$((i+1)); done; sleep 20`,
-			"task_timeout": 1,
+			"command": `i=0; while [ $i -lt 3000 ]; do printf 'L%06d\n' $i; i=$((i+1)); done; sleep 20`,
+			"timeout": 1,
 		})
 		res, err := tools.ExecuteBashHandler(context.Background(), session, raw)
 		if err != nil {

@@ -13,7 +13,7 @@ Use `process_output` after receiving a `process_id` from `execute_bash`. Three w
 **Where `process_id` comes from** (three sources, all from `execute_bash`):
 
 1. `run_in_background: true` — started in the background immediately;
-2. `task_timeout` expiry with `timeout_action: "background"` (the default) — promoted to background;
+2. `timeout` expiry with `timeout_action: "background"` (the default) — promoted to background;
 3. **handover**: a synchronous command whose main shell exited but whose descendant processes are still alive. The result then carries `process_id`, `leftover_processes` and a `message`.
 
 A command that completes synchronously **without** surviving descendants produces no `process_id`.

@@ -52,7 +52,7 @@ stdout/stderr 各接一个 `*ProcBuffer`（线程安全 bytes.Buffer，execute_b
 | # | 路径 | 触发时机 | 代码入口 | 清理范围 |
 |---|------|---------|---------|---------|
 | 1 | **自然退出** | 命令（shell）自己退出，`cmd.Wait()` 返回 | `NewProcess` wait goroutine → `WaitChan` 关闭 | 仅 reap 主进程，**不清组内残余** ⚠️ |
-| 2a | **超时转后台** | 同步等待超过 `task_timeout`（默认 180s，`timeout_action="background"` 默认） | execute_bash.go:176–184 | 不杀，登记为后台进程，继续运行 |
+| 2a | **超时转后台** | 同步等待超过 `timeout`（默认 180s，`timeout_action="background"` 默认） | execute_bash.go:176–184 | 不杀，登记为后台进程，继续运行 |
 | 2b | **超时终止** | 同上但 `timeout_action="kill"` | execute_bash.go:168–175 | `KillProcessGroup` 杀整组 → 等 `WaitChan` → 返回部分输出 |
 | 3 | **process_stop** | Agent 显式调用 `process_stop` 工具 | `src/tools/process_stop.go:62` → `bp.Kill()` | 杀整组；⚠️ 主进程已退出时提前 return 不杀（§4） |
 | 4 | **退出统一清理（KillAll）** | 三个时机，见下 | `api/process.go:133` → 逐个 `bp.Kill()` | 遍历注册表（= 全部后台进程）逐个杀整组 |

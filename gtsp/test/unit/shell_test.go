@@ -161,12 +161,12 @@ func TestExecuteBash_RunInBackground(t *testing.T) {
 	tools.ProcessStopHandler(context.Background(), session, stopParams)
 }
 
-func TestExecuteBash_TaskTimeout(t *testing.T) {
+func TestExecuteBash_Timeout(t *testing.T) {
 	pinTestShell(t)
 
 	session := setupShellTestSession()
-	// task_timeout:1 with a command that sleeps for 5 seconds
-	params := json.RawMessage(`{"command": "sleep 5", "task_timeout": 1}`)
+	// timeout:1 with a command that sleeps for 5 seconds
+	params := json.RawMessage(`{"command": "sleep 5", "timeout": 1}`)
 	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -176,7 +176,7 @@ func TestExecuteBash_TaskTimeout(t *testing.T) {
 		t.Fatalf("expected BashBackgroundResult after timeout, got %T", res)
 	}
 	if result.ProcessID == "" {
-		t.Error("expected non-empty process_id after task_timeout promotion")
+		t.Error("expected non-empty process_id after timeout promotion")
 	}
 	if result.Status != "running" {
 		t.Errorf("expected status 'running', got %q", result.Status)
@@ -191,7 +191,7 @@ func TestExecuteBash_DefaultTimeout(t *testing.T) {
 	pinTestShell(t)
 
 	session := setupShellTestSession()
-	// No task_timeout specified → should use default 60s, but we use a short sleep
+	// No timeout specified → should use default 60s, but we use a short sleep
 	// to verify that the default timeout mechanism works (command finishes before timeout)
 	params := json.RawMessage(`{"command": "echo default_ok"}`)
 	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
@@ -214,9 +214,9 @@ func TestExecuteBash_DefaultTimeoutPromotesBackground(t *testing.T) {
 	pinTestShell(t)
 
 	session := setupShellTestSession()
-	// No task_timeout, command sleeps 5s → should be promoted to background after default timeout
-	// We can't wait 60s in a test, so use task_timeout:2 to verify the default path works
-	params := json.RawMessage(`{"command": "sleep 10", "task_timeout": 2}`)
+	// No timeout, command sleeps 5s → should be promoted to background after default timeout
+	// We can't wait 60s in a test, so use timeout:2 to verify the default path works
+	params := json.RawMessage(`{"command": "sleep 10", "timeout": 2}`)
 	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -239,7 +239,7 @@ func TestExecuteBash_TimeoutActionKill(t *testing.T) {
 
 	session := setupShellTestSession()
 	// timeout_action: "kill" should terminate the process
-	params := json.RawMessage(`{"command": "sleep 30", "task_timeout": 1, "timeout_action": "kill"}`)
+	params := json.RawMessage(`{"command": "sleep 30", "timeout": 1, "timeout_action": "kill"}`)
 	start := time.Now()
 	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	elapsed := time.Since(start)
@@ -266,7 +266,7 @@ func TestExecuteBash_TimeoutActionKillReturnsPartialOutput(t *testing.T) {
 
 	session := setupShellTestSession()
 	// Command produces output then sleeps → kill should capture partial output
-	params := json.RawMessage(`{"command": "echo partial_data && sleep 30", "task_timeout": 1, "timeout_action": "kill"}`)
+	params := json.RawMessage(`{"command": "echo partial_data && sleep 30", "timeout": 1, "timeout_action": "kill"}`)
 	res, err := tools.ExecuteBashHandler(context.Background(), session, params)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

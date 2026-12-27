@@ -17,7 +17,7 @@ Use `execute_bash` for operations that cannot be expressed through the other too
     "tool": "execute_bash",
     "input": {
         "command": "go test ./... -v",
-        "task_timeout": 30,
+        "timeout": 30,
         "description": "Run all unit tests"
     }
 }
@@ -28,9 +28,9 @@ Use `execute_bash` for operations that cannot be expressed through the other too
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `command` | `string` | — | **Required.** The shell command to execute. The interpreter is platform-dependent: `bash -c` on Unix, busybox `ash` (POSIX sh, **not** bash) on Windows. |
-| `task_timeout` | `integer` \| `null` | `180` | Timeout in seconds. `0` or omitted means use the default (180 s) — it does **not** mean "run in background immediately". Ignored when `run_in_background: true`. |
+| `timeout` | `integer` \| `null` | `180` | Timeout in seconds. `0` or omitted means use the default (180 s) — it does **not** mean "run in background immediately". Ignored when `run_in_background: true`. |
 | `timeout_action` | `string` \| `null` | `"background"` | Action when timeout expires: `"background"` promotes to background; `"kill"` terminates the process group and returns partial output. |
-| `run_in_background` | `boolean` \| `null` | `false` | Start immediately in background and return a `process_id` without waiting. This is **not** equivalent to `task_timeout: 0` — that falls back to the 180 s default and only promotes on timeout. |
+| `run_in_background` | `boolean` \| `null` | `false` | Start immediately in background and return a `process_id` without waiting. This is **not** equivalent to `timeout: 0` — that falls back to the 180 s default and only promotes on timeout. |
 | `description` | `string` \| `null` | — | Optional human-readable description of the command's purpose (for logging). |
 
 > **Integer parameters** (`integer | null`): an exactly equal decimal or exponent form (`2.0`, `2e0`, `1.5e1`) is converted losslessly before validation and the tool receives the integer; non-integral values (`2.5`) and out-of-range values are rejected. See [Protocol §4.2.1](../Protocol.md#421-parameter-validation).
@@ -40,15 +40,15 @@ Use `execute_bash` for operations that cannot be expressed through the other too
 | Scenario | Parameters | Behavior |
 |---|---|---|
 | Default (no params) | _(none)_ | Waits up to 180 s. Returns result if done; otherwise promotes to background and returns `process_id`. |
-| Custom timeout, background on expiry | `task_timeout: 120` | Waits up to 120 s. Returns result if done; otherwise promotes to background. |
-| Timeout with kill | `task_timeout: 60, timeout_action: "kill"` | Waits up to 60 s. Returns result if done; otherwise kills the process group and returns partial output. |
+| Custom timeout, background on expiry | `timeout: 120` | Waits up to 120 s. Returns result if done; otherwise promotes to background. |
+| Timeout with kill | `timeout: 60, timeout_action: "kill"` | Waits up to 60 s. Returns result if done; otherwise kills the process group and returns partial output. |
 | Immediate background | `run_in_background: true` | Registers process, returns `process_id` immediately. |
 
 Use [`process_output`](./process_output.md) to retrieve output and check whether a background process has finished.
 
 ## Response
 
-### Short-lived command (exits within `task_timeout`)
+### Short-lived command (exits within `timeout`)
 
 ```json
 {
@@ -74,7 +74,7 @@ Use [`process_output`](./process_output.md) to retrieve output and check whether
 
 A non-zero `exit_code` does **not** produce an Error Response — the result is still returned with `type: "result"`. This allows the caller to inspect partial output and stderr.
 
-### Long-running command (still running after `task_timeout`)
+### Long-running command (still running after `timeout`)
 
 ```json
 {
@@ -96,7 +96,7 @@ A non-zero `exit_code` does **not** produce an Error Response — the result is 
 |---|---|---|
 | `process_id` | `string` | Opaque handle. Pass to [`process_output`](./process_output.md) or [`process_stop`](./process_stop.md). |
 | `status` | `"running"` | Indicates the process is still running in the background. |
-| `stdout` | `string` | Output collected during the `task_timeout` window, **truncated Head+Tail** — never the raw buffer (that could be hundreds of KB). |
+| `stdout` | `string` | Output collected during the `timeout` window, **truncated Head+Tail** — never the raw buffer (that could be hundreds of KB). |
 | `stderr` | `string` | Same for stderr. Omitted when empty (`omitempty`). |
 | `truncated` | `boolean` | `true` if either stream was clipped or overflowed. |
 | `stdout_offset` / `stderr_offset` | `integer` | Continuation cursors for `process_output` (snapshot of `committedBytes`: bytes already finalized by a newline, or by the EOF flush). Pass them back to read only newer output; pass `0` to re-read what the buffer still retains. |
@@ -219,7 +219,7 @@ Note: an empty `command` (`""`) is **not** an error — the shell is invoked wit
 ### Run tests
 
 ```json
-{"id":"1","method":"tool","tool":"execute_bash","input":{"command":"go test ./...","task_timeout":60}}
+{"id":"1","method":"tool","tool":"execute_bash","input":{"command":"go test ./...","timeout":60}}
 ```
 
 ### Build the project
@@ -245,7 +245,7 @@ Returns `process_id` immediately without waiting (`stdout` / `stderr` are empty,
 ### Run a command with kill-on-timeout
 
 ```json
-{"id":"5","method":"tool","tool":"execute_bash","input":{"command":"make build","task_timeout":120,"timeout_action":"kill","description":"Build project, kill if stuck"}}
+{"id":"5","method":"tool","tool":"execute_bash","input":{"command":"make build","timeout":120,"timeout_action":"kill","description":"Build project, kill if stuck"}}
 ```
 
 Waits up to 120 seconds. If the build is still running, terminates the entire process group and returns partial output.
@@ -253,7 +253,7 @@ Waits up to 120 seconds. If the build is still running, terminates the entire pr
 ### Avoid blowing the context window on a huge build log
 
 ```json
-{"id":"6","method":"tool","tool":"execute_bash","input":{"command":"cargo build 2>&1","task_timeout":30}}
+{"id":"6","method":"tool","tool":"execute_bash","input":{"command":"cargo build 2>&1","timeout":30}}
 ```
 
 If the command is promoted to background, the returned `stdout` is already Head+Tail truncated and `stdout_offset` points at the snapshot's committed position (an unterminated progress frame is shown in the text but only becomes readable through the cursor after it is finalized). Then poll incrementally:

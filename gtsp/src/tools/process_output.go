@@ -43,7 +43,7 @@ type ProcessOutputResult struct {
 var ProcessOutputSchema = api.ToolDefinition{
 	Name: "process_output",
 	Description: "- Retrieves output from a running or completed background process\n" +
-		"- process_id comes from: execute_bash with run_in_background:true, a task_timeout promotion (timeout_action:'background'), or a sync run that exited but left descendants alive (handover)\n" +
+		"- process_id comes from: execute_bash with run_in_background:true, a timeout promotion (timeout_action:'background'), or a sync run that exited but left descendants alive (handover)\n" +
 		"- Default (no stdout_offset/stderr_offset/tail_lines) returns the TAIL of each stream: at most the last 300 lines and at most 20 KB - i.e. the latest result, not a repeated 20% head\n" +
 		"- Incremental polling: pass back the stdout_offset/stderr_offset you got last time to read only new bytes; pass 0 to re-read what the buffer still retains\n" +
 		"- tail_lines: at most the last N lines (max 1000) of both streams; do not combine tail_lines with *_offset (mutually exclusive)\n" +

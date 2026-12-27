@@ -19,7 +19,7 @@ func TestSyncCommandWithBackgroundDescendantReturnsImmediatelyAndHandsOver(t *te
 	start := time.Now()
 	res, err := tools.ExecuteBashHandler(context.Background(), session, json.RawMessage(`{
 		"command": "sleep 30 >/dev/null 2>&1 & echo spawned",
-		"task_timeout": 10
+		"timeout": 10
 	}`))
 	elapsed := time.Since(start)
 	if err != nil {

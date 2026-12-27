@@ -73,7 +73,7 @@ var integerParameters = [][2]string{
 	{"grep_search", "context"},
 	{"grep_search", "total_max_matches"},
 	{"grep_search", "max_matches_per_file"},
-	{"execute_bash", "task_timeout"},
+	{"execute_bash", "timeout"},
 	{"process_output", "stdout_offset"},
 	{"process_output", "stderr_offset"},
 	{"process_output", "tail_lines"},

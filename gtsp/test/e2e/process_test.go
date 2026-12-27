@@ -94,7 +94,7 @@ func TestProcess_TimeoutAndBackground(t *testing.T) {
 		})
 		res := s.callTool("execute_bash", map[string]any{
 			"command":        "sleep 60 >/dev/null 2>&1 & echo $! > " + pidFile + "; echo partial_out; wait",
-			"task_timeout":   1,
+			"timeout":        1,
 			"timeout_action": "kill",
 		}, 10*time.Second)
 
@@ -120,7 +120,7 @@ func TestProcess_TimeoutAndBackground(t *testing.T) {
 		stopProcessOnCleanup(t, s, &procIDForCleanup)
 		res := s.callTool("execute_bash", map[string]any{
 			"command":        "sleep 30",
-			"task_timeout":   1,
+			"timeout":        1,
 			"timeout_action": "background",
 		}, 10*time.Second)
 
@@ -224,7 +224,7 @@ func TestProcess_LeftoverHandoverAndCleanup(t *testing.T) {
 
 		res := s.callTool("execute_bash", map[string]any{
 			"command":        "sh load230.sh 2>&1 | head -1",
-			"task_timeout":   10,
+			"timeout":        10,
 			"timeout_action": "kill",
 		}, 15*time.Second)
 		leftoverPIDs = extractLeftoverPIDs(res)

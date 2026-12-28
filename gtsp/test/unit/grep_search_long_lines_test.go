@@ -175,6 +175,9 @@ func TestGrepSearch_TotalResultByteLimit(t *testing.T) {
 }
 
 func TestGrepSearch_UnreadableFileKeepsOthers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
 	dir := t.TempDir()
 	writeLongFile(t, dir, "a.txt", "NEEDLE a\n")
 	writeLongFile(t, dir, "b.txt", "NEEDLE b\n")

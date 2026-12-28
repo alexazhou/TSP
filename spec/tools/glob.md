@@ -69,6 +69,8 @@ The **top-level `.gitignore`** of the search directory (the `path` argument, or 
 
 **Always skipped — `.git`:** `.git` directories are always skipped regardless of `.gitignore` (matching `list_dir` / `grep_search`): files under any `.git` directory are never returned, and a `path` that points inside a `.git` directory yields no matches. No other hard-coded directories (e.g. `node_modules`, `dist`, `build`) are skipped by `glob`.
 
+Ordering: matches are sorted by **file modification time, newest first** (not lexicographic), so the element order is meaningful — do not re-sort if you rely on "most recently changed first".
+
 ## Error Cases
 
 | Condition | Error code | Error message |

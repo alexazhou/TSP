@@ -357,3 +357,69 @@ func TestGrepSearch_HugeLineMemoryBoundedRegexAndFold(t *testing.T) {
 		}
 	}
 }
+
+// TestGrepSearch_ResultByteAccountingIsExact 钉住 20KB 上限的记账口径：
+// 结果里每条 match 的 JSON 字节数逐条累加 == 最终返回 JSON 的实际字节数，
+// 且装填是贪心的（再塞下一条就会超限）。
+func TestGrepSearch_ResultByteAccountingIsExact(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	// 前 99 行垫底：命中行号都落在 100..159（3 位），保证「下一条 match」
+	// 与已装入的最后一条 JSON 大小完全相同，边界断言不受位数变化影响。
+	for i := 0; i < 99; i++ {
+		b.WriteString("pad\n")
+	}
+	line := "NEEDLE " + strings.Repeat("y", 1500)
+	for i := 0; i < 60; i++ {
+		b.WriteString(line + "\n")
+	}
+	writeLongFile(t, dir, "a.txt", b.String())
+
+	out := grepLong(t, dir, tools.GrepSearchParams{Pattern: "NEEDLE", FixedStrings: true, MaxMatchesPerFile: 1000, TotalMaxMatches: 1000})
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > 20*1024 {
+		t.Errorf("result JSON is %d bytes, want <= %d", len(encoded), 20*1024)
+	}
+	if !out.Truncated || len(out.Matches) == 0 {
+		t.Fatalf("want partial matches + truncated=true, got matches=%d truncated=%v", len(out.Matches), out.Truncated)
+	}
+
+	// 再加「下一条 match」就一定要超限；否则说明记账口径与实际 JSON 不一致
+	// （比如漏了逗号 / 骨架，或者装箱没装到紧）。
+	probe := out
+	probe.Matches = append([]tools.MatchInfo{}, out.Matches...)
+	next := probe.Matches[len(probe.Matches)-1]
+	next.LineNumber++
+	probe.Matches = append(probe.Matches, next)
+	probeJSON, err := json.Marshal(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(probeJSON) <= 20*1024 {
+		t.Errorf("adding one more match gives %d bytes (<= %d): byte accounting is not tight", len(probeJSON), 20*1024)
+	}
+	t.Logf("result bytes=%d matches=%d, +1 match=%d", len(encoded), len(out.Matches), len(probeJSON))
+}
+
+// TestGrepSearch_LongLineChargedByOmittedLength 钉住「大小按替换后的内容计」：
+// 单行本身 >20KB 的命中，替换成 Omitted 占位符后只有几十字节，必须能返回，
+// 不能因为替换前的行长被 20KB 上限丢掉。
+func TestGrepSearch_LongLineChargedByOmittedLength(t *testing.T) {
+	dir := t.TempDir()
+	huge := strings.Repeat("z", 30000) + "NEEDLE"
+	writeLongFile(t, dir, "a.txt", huge+"\n")
+
+	out := grepLong(t, dir, tools.GrepSearchParams{Pattern: "NEEDLE", FixedStrings: true})
+	if len(out.Matches) != 1 {
+		t.Fatalf("got %d matches, want 1 (long line must be charged by its omitted placeholder, not its raw length)", len(out.Matches))
+	}
+	if out.Matches[0].Content != omittedMatch {
+		t.Errorf("content = %q, want %q", out.Matches[0].Content, omittedMatch)
+	}
+	if out.Truncated {
+		t.Errorf("truncated = true, want false: omitted placeholder is tiny")
+	}
+}

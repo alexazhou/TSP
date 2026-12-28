@@ -169,6 +169,11 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 
 	result := GrepSearchResult{Matches: []MatchInfo{}}
 	count := 0
+	// 大小上限的记账基准：空结果 JSON 的字节数（`{"matches":[],"truncated":false}`）。
+	// 之后每加一条 match 只把「这一条」marshal 出来累加（外加条目间 1 字节逗号），
+	// 不再把整份结果反复 marshal；累加值 == 最终返回 JSON 的实际字节数。
+	emptyResultJSON, _ := json.Marshal(GrepSearchResult{Matches: []MatchInfo{}})
+	resultBytes := len(emptyResultJSON)
 	// 顶层 .gitignore（搜索起点这一层）：命中的文件不搜、命中的目录不下钻。
 	ignoreRules := loadGitignoreRules(searchDir)
 
@@ -240,12 +245,21 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 		}
 		for _, m := range matches {
 			m.FilePath = displayPath
-			// 总返回大小上限：按最终结果 JSON 的字节数计，加上这条会超限就停止。
-			candidate := result
-			candidate.Matches = append(result.Matches[:len(result.Matches):len(result.Matches)], m)
-			if encoded, marshalErr := json.Marshal(candidate); marshalErr == nil && len(encoded) > grepMaxResultBytes {
-				result.Truncated = true
-				return filepath.SkipAll
+			// 总返回大小上限：按「最终会返回的 JSON」逐条累加计 —— 只 marshal 这一条
+			// match（不加整份结果），加上它与前一条之间的 ',' 是否超限。
+			// m.Content / Context 在构造时已把超长行换成 Omitted 占位符，量的就是
+			// 真正会发出去的那份内容。
+			encoded, marshalErr := json.Marshal(m)
+			if marshalErr == nil {
+				need := len(encoded)
+				if len(result.Matches) > 0 {
+					need++ // 与前一条之间的 ','
+				}
+				if resultBytes+need > grepMaxResultBytes {
+					result.Truncated = true
+					return filepath.SkipAll
+				}
+				resultBytes += need
 			}
 			result.Matches = append(result.Matches, m)
 			count++

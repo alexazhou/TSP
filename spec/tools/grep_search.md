@@ -77,7 +77,7 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 | Field | Type | Description |
 |---|---|---|
 | `matches` | `MatchInfo[]` | Array of matching lines. |
-| `truncated` | `boolean` | `true` if results were cut short by `total_max_matches`. Narrow your search if this is `true`. |
+| `truncated` | `boolean` | `true` if the results are incomplete: cut short by `total_max_matches`, cut short by the 20 KB total response size limit, or a file could not be opened or fully read. Narrow your search if this is `true`. Replacing a long line with an omission placeholder does not by itself set `truncated`. |
 
 ### MatchInfo Object
 
@@ -85,8 +85,8 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 |---|---|---|
 | `file_path` | `string` | Path to the file containing the match, **relative to the `path` argument** (`path` defaults to the workspace root, so paths are relative to it). Never absolute. |
 | `line_number` | `integer` | 1-based line number of the match. |
-| `content` | `string` | The matching line's text (trimmed). |
-| `context` | `string[]` | Surrounding lines (only present when `context > 0`). |
+| `content` | `string` | The matching line text. If the line is longer than 2000 characters, it is replaced with `[Omitted long matching line]`. |
+| `context` | `string[]` | Surrounding lines (only present when `context > 0`), including the matching line itself. A line longer than 2000 characters is replaced with `[Omitted long context line]`, or with `[Omitted long matching line]` if that line itself matches the pattern. |
 
 ## Safety Limits
 
@@ -94,8 +94,14 @@ For finding files by name rather than content, use [`glob`](./glob.md).
 |---|---|---|
 | Max total matches | 100 | `total_max_matches` parameter |
 | Max matches per file | 10 | `max_matches_per_file` parameter |
+| Max line length | 2000 characters | Not configurable. Longer lines are still searched in full, but are replaced in the result by an omission placeholder (see below). |
+| Max total response size | 20 KB (20480 bytes) | Not configurable. Measured as the byte size of the result JSON. |
 
-When `truncated` is `true`, increase these limits or narrow the search with `dir_path` or `include_pattern`.
+**Long lines:** line length is counted in Unicode characters. A line of exactly 2000 characters is returned as is. A longer matching line is replaced entirely by `[Omitted long matching line]`; a longer context line is replaced entirely by `[Omitted long context line]`. If a long line that appears in `context` is itself a match, it uses `[Omitted long matching line]`. Lines of any length are searched, and a long line does not cause matches from the same file to be dropped.
+
+**Unreadable files:** if a file cannot be opened or cannot be read completely, the matches already found in that file and in other files are still returned, and `truncated` is `true`.
+
+When `truncated` is `true`, increase these limits or narrow the search with `path` or `include_pattern`.
 
 ## Error Cases
 

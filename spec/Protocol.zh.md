@@ -244,7 +244,7 @@ Authorization: Bearer <token>
 ↑ {"operation_id":"req-1","type":"error","code":"operation/cancelled","error":"cancelled"}
 ```
 
-取消在工具层是协作式的：`execute_bash`、`grep_search`、`glob`、`list_dir` 等会中止进行中的工作。已经返回但仍在后台运行的进程继续使用 `process_id` / `process_stop`，不改名。
+取消在工具层是协作式的：`execute_bash`、`grep_search`、`glob`、`list_dir` 等会中止进行中的工作；处于 `block: true` 阻塞等待中的 `process_output` 在收到 cancel 后立即返回 `operation/cancelled`（不等轮询片，也不等进程结束）。已经返回但仍在后台运行的进程继续使用 `process_id` / `process_stop`，不改名。
 
 ## 3. 生命周期
 

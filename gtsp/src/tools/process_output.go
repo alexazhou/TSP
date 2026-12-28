@@ -229,6 +229,11 @@ func ProcessOutputHandler(ctx context.Context, session api.Session, params json.
 		// clock, otherwise handed-over entries can block past the timeout.
 		deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
 		for !(bp.IsDone() && !bp.HasLeftoverProcesses()) {
+			// A cancel must abort the wait right away, not at the next poll
+			// slice (100 ms) and certainly not when the child exits.
+			if err := ctx.Err(); err != nil {
+				return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
+			}
 			remaining := time.Until(deadline)
 			if remaining <= 0 {
 				break
@@ -239,11 +244,17 @@ func ProcessOutputHandler(ctx context.Context, session api.Session, params json.
 			}
 			if !bp.IsDone() {
 				select {
+				case <-ctx.Done():
+					return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
 				case <-bp.WaitChan():
 				case <-time.After(slice):
 				}
 			} else {
-				time.Sleep(slice)
+				select {
+				case <-ctx.Done():
+					return nil, &api.TSPError{Code: api.ErrOperationCancelled, Message: "cancelled"}
+				case <-time.After(slice):
+				}
 			}
 		}
 	}

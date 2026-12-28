@@ -244,7 +244,7 @@ The `cancel` method cancels an in-flight `tool` operation that has already been 
 ↑ {"operation_id":"req-1","type":"error","code":"operation/cancelled","error":"cancelled"}
 ```
 
-Cancellation is cooperative at the tool layer: long-running tools such as `execute_bash`, `grep_search`, `glob`, and `list_dir` abort in-progress work. Background processes that outlive a completed `execute_bash` call continue to use `process_id` / `process_stop` and are not renamed.
+Cancellation is cooperative at the tool layer: long-running tools such as `execute_bash`, `grep_search`, `glob`, and `list_dir` abort in-progress work; a `process_output` call blocked in `block: true` wait returns `operation/cancelled` as soon as the cancel arrives (it does not wait for the poll slice or for the process to exit). Background processes that outlive a completed `execute_bash` call continue to use `process_id` / `process_stop` and are not renamed.
 
 ## 3. Lifecycle
 

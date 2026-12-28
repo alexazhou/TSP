@@ -6,6 +6,7 @@ from .types import (
     TSPInitializeResult, TSPToolResponse, TSPTool, TSPCapabilities,
     ToolCall, ToolResult,
     TSP_ERROR_STDOUT_CLOSED, TSP_ERROR_CONNECTION_CLOSED,
+    TSP_ERROR_OPERATION_CANCELLED,
 )
 from .adapters import LLMAdapter, TspAnthropicAdapter, TspOpenAIAdapter
 
@@ -16,5 +17,6 @@ __all__ = [
     "TSPInitializeResult", "TSPToolResponse", "TSPTool", "TSPCapabilities",
     "ToolCall", "ToolResult",
     "TSP_ERROR_STDOUT_CLOSED", "TSP_ERROR_CONNECTION_CLOSED",
+    "TSP_ERROR_OPERATION_CANCELLED",
     "LLMAdapter", "TspAnthropicAdapter", "TspOpenAIAdapter",
 ]

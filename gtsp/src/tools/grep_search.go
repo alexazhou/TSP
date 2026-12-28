@@ -2,14 +2,20 @@ package tools
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"gTSP/src/api"
 	"github.com/bmatcuk/doublestar/v4"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // GrepSearchParams defines input for grep_search according to doc/tool_spec/grep_search.md
@@ -165,6 +171,13 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 			return nil, typedErr(api.ErrInvalidParams, "invalid regex: %v", err)
 		}
 	}
+	var prog *syntax.Prog
+	if !p.FixedStrings {
+		prog, err = compileLineProg(p.Pattern, p.CaseSensitive)
+		if err != nil {
+			return nil, typedErr(api.ErrInvalidParams, "invalid regex: %v", err)
+		}
+	}
 
 	result := GrepSearchResult{Matches: []MatchInfo{}}
 	count := 0
@@ -176,6 +189,10 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 			return ctx.Err()
 		}
 		if err != nil || info.IsDir() {
+			if err != nil {
+				// 无法访问的条目（如无权限的目录）意味着结果可能不完整。
+				result.Truncated = true
+			}
 			if info != nil && defaultSkipDirs[info.Name()] {
 				return filepath.SkipDir
 			}
@@ -220,23 +237,33 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 			return filepath.SkipAll
 		}
 
-		matches, fileErr := searchInFile(path, p, re, perFileMax)
-		if fileErr == nil {
-			// 对外给相对 `path` 的路径（与 glob / list_dir 同口径）：遍历用的是
-			// 绝对路径（`filepath.Walk` 的 `path`），这里只换展示形式。
-			// `Rel` 失败（跨盘符等）时退回绝对路径，不丢结果。
-			displayPath := path
-			if relErr == nil {
-				displayPath = relPath
+		matches, fileErr := searchInFile(path, p, re, prog, perFileMax)
+		if fileErr != nil {
+			// 打开失败或读到一半失败：保留这个文件已经找到的命中，标记结果不完整，
+			// 继续搜其他文件。取消不在这里处理，由遍历入口的 ctx 检查负责。
+			result.Truncated = true
+		}
+		// 对外给相对 `path` 的路径（与 glob / list_dir 同口径）：遍历用的是
+		// 绝对路径（`filepath.Walk` 的 `path`），这里只换展示形式。
+		// `Rel` 失败（跨盘符等）时退回绝对路径，不丢结果。
+		displayPath := path
+		if relErr == nil {
+			displayPath = relPath
+		}
+		for _, m := range matches {
+			m.FilePath = displayPath
+			// 总返回大小上限：按最终结果 JSON 的字节数计，加上这条会超限就停止。
+			candidate := result
+			candidate.Matches = append(result.Matches[:len(result.Matches):len(result.Matches)], m)
+			if encoded, marshalErr := json.Marshal(candidate); marshalErr == nil && len(encoded) > grepMaxResultBytes {
+				result.Truncated = true
+				return filepath.SkipAll
 			}
-			for _, m := range matches {
-				m.FilePath = displayPath
-				result.Matches = append(result.Matches, m)
-				count++
-				if count >= totalMax {
-					result.Truncated = true
-					return filepath.SkipAll
-				}
+			result.Matches = append(result.Matches, m)
+			count++
+			if count >= totalMax {
+				result.Truncated = true
+				return filepath.SkipAll
 			}
 		}
 
@@ -280,7 +307,7 @@ type pendingContext struct {
 	remaining int
 }
 
-func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, limit int) ([]MatchInfo, error) {
+func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, prog *syntax.Prog, limit int) ([]MatchInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -295,13 +322,21 @@ func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, limit int)
 	var matches []MatchInfo
 	var prevLines []string
 	var pending []pendingContext
-	scanner := bufio.NewScanner(f)
+	// 按块读取，单行内存不随行长增长；也不受 bufio.Scanner 的 64 KB 单行上限限制。
+	scanner := newLineScanner(bufio.NewReaderSize(f, grepReadChunkSize), p, prog)
 	lineNum := 0
 	fileMatches := 0
 
-	for scanner.Scan() {
+	for {
+		line, ok, readErr := scanner.next()
+		if !ok {
+			if readErr != nil {
+				return matches, readErr
+			}
+			break
+		}
 		lineNum++
-		content := scanner.Text()
+		content := line.text
 
 		if len(pending) > 0 {
 			nextPending := pending[:0]
@@ -315,39 +350,26 @@ func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, limit int)
 			pending = nextPending
 		}
 
-		if fileMatches < limit {
-			matched := false
-			if p.FixedStrings {
-				if p.CaseSensitive {
-					matched = strings.Contains(content, p.Pattern)
-				} else {
-					matched = strings.Contains(strings.ToLower(content), strings.ToLower(p.Pattern))
-				}
-			} else {
-				matched = re.MatchString(content)
+		if fileMatches < limit && line.matched {
+			m := MatchInfo{
+				FilePath:   path,
+				LineNumber: lineNum,
+				Content:    content,
 			}
-
-			if matched {
-				m := MatchInfo{
-					FilePath:   path,
-					LineNumber: lineNum,
-					Content:    content,
-				}
-				if ctxLines > 0 {
-					ctx := make([]string, 0, len(prevLines)+1+ctxLines)
-					ctx = append(ctx, prevLines...)
-					ctx = append(ctx, content)
-					m.Context = ctx
-				}
-				matches = append(matches, m)
-				if ctxLines > 0 {
-					pending = append(pending, pendingContext{
-						matchIdx:  len(matches) - 1,
-						remaining: ctxLines,
-					})
-				}
-				fileMatches++
+			if ctxLines > 0 {
+				ctx := make([]string, 0, len(prevLines)+1+ctxLines)
+				ctx = append(ctx, prevLines...)
+				ctx = append(ctx, content)
+				m.Context = ctx
 			}
+			matches = append(matches, m)
+			if ctxLines > 0 {
+				pending = append(pending, pendingContext{
+					matchIdx:  len(matches) - 1,
+					remaining: ctxLines,
+				})
+			}
+			fileMatches++
 		}
 
 		if ctxLines > 0 && fileMatches < limit {
@@ -362,7 +384,383 @@ func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, limit int)
 		if fileMatches >= limit && len(pending) == 0 {
 			break
 		}
+
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return matches, readErr
+		}
 	}
 
-	return matches, scanner.Err()
+	return matches, nil
 }
+
+// grepReadChunkSize 是按块读取时每块的最大字节数。
+const grepReadChunkSize = 64 * 1024
+
+// lineScanner 按块读取一行，一边读一边匹配、统计 rune 数。
+// 只有不超过 maxLineRunes 个字符的行保留原文；确认超长后丢弃已读正文，
+// 只记住该行是否命中。因此单行占用的内存不随行长增长。
+type lineScanner struct {
+	r *bufio.Reader
+
+	fixed    bool
+	fold     bool
+	pat      []byte // 固定字符串（大小写不敏感时已转小写）
+	tail     []byte // 固定字符串跨块匹配所需的尾部重叠
+	fixedHit bool
+	nfa      *nfaMatcher
+
+	carry     []byte // 块末尾不完整的 UTF-8 序列
+	pendingCR bool   // 块末尾的 '\r'，要看下一个字节才能决定是否属于行尾
+	runes     int
+	kept      []byte
+	long      bool
+	eof       bool
+}
+
+// scannedLine 是一行处理完后的结果。text 是返回用的显示内容：
+// 不超长时为原文，超长时为省略提示。
+type scannedLine struct {
+	text    string
+	matched bool
+}
+
+func newLineScanner(r *bufio.Reader, p GrepSearchParams, prog *syntax.Prog) *lineScanner {
+	ls := &lineScanner{r: r, fixed: p.FixedStrings}
+	if p.FixedStrings {
+		ls.fold = !p.CaseSensitive
+		if ls.fold {
+			ls.pat = []byte(strings.ToLower(p.Pattern))
+		} else {
+			ls.pat = []byte(p.Pattern)
+		}
+		if len(ls.pat) == 0 {
+			ls.fixedHit = true
+		}
+	} else if prog != nil {
+		ls.nfa = newNFAMatcher(prog)
+	}
+	return ls
+}
+
+func (ls *lineScanner) reset() {
+	ls.carry = ls.carry[:0]
+	ls.pendingCR = false
+	ls.runes = 0
+	ls.kept = ls.kept[:0]
+	ls.long = false
+	ls.tail = ls.tail[:0]
+	ls.fixedHit = ls.fixed && len(ls.pat) == 0
+	if ls.nfa != nil {
+		ls.nfa.reset()
+	}
+}
+
+// next 读取下一行。ok 为 false 表示没有更多行；此时 err 非空表示读取失败。
+// 读到一半出错时，已读到的部分仍作为一行返回（ok 为 true），同时返回该错误。
+func (ls *lineScanner) next() (scannedLine, bool, error) {
+	if ls.eof {
+		return scannedLine{}, false, nil
+	}
+	ls.reset()
+	got := false
+	for {
+		chunk, err := ls.r.ReadSlice('\n')
+		if len(chunk) > 0 {
+			got = true
+		}
+		switch {
+		case err == nil:
+			ls.feed(chunk[:len(chunk)-1], true)
+			return ls.finish(), true, nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			ls.feed(chunk, false)
+		case errors.Is(err, io.EOF):
+			ls.eof = true
+			if !got {
+				return scannedLine{}, false, nil
+			}
+			ls.feed(chunk, true)
+			return ls.finish(), true, nil
+		default:
+			if !got {
+				return scannedLine{}, false, err
+			}
+			ls.feed(chunk, true)
+			return ls.finish(), true, err
+		}
+	}
+}
+
+// feed 处理一块内容（不含换行）。endLine 表示这一块之后就是行尾或文件末尾。
+func (ls *lineScanner) feed(chunk []byte, endLine bool) {
+	var buf []byte
+	if len(ls.carry) > 0 || ls.pendingCR {
+		buf = make([]byte, 0, len(ls.carry)+1+len(chunk))
+		buf = append(buf, ls.carry...)
+		if ls.pendingCR {
+			buf = append(buf, '\r')
+		}
+		buf = append(buf, chunk...)
+		ls.carry = ls.carry[:0]
+		ls.pendingCR = false
+	} else {
+		buf = chunk
+	}
+
+	if endLine {
+		// 与 bufio.ScanLines 一致：去掉行尾的一个 '\r'（'\r\n' 或文件末尾的 '\r'）。
+		if len(buf) > 0 && buf[len(buf)-1] == '\r' {
+			buf = buf[:len(buf)-1]
+		}
+	} else if len(buf) > 0 && buf[len(buf)-1] == '\r' {
+		buf = buf[:len(buf)-1]
+		ls.pendingCR = true
+	}
+
+	if !endLine {
+		// 块末尾可能是被切开的多字节字符，留到下一块再解码。
+		if n := incompleteSuffix(buf); n > 0 {
+			ls.carry = append(ls.carry[:0], buf[len(buf)-n:]...)
+			buf = buf[:len(buf)-n]
+		}
+	}
+	ls.consume(buf)
+}
+
+// incompleteSuffix 返回 b 末尾属于不完整 UTF-8 序列的字节数（0 到 3）。
+func incompleteSuffix(b []byte) int {
+	for n := 1; n < utf8.UTFMax && n <= len(b); n++ {
+		if utf8.RuneStart(b[len(b)-n]) {
+			if !utf8.FullRune(b[len(b)-n:]) {
+				return n
+			}
+			return 0
+		}
+	}
+	return 0
+}
+
+func (ls *lineScanner) consume(b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	if !ls.long {
+		ls.kept = append(ls.kept, b...)
+	}
+	if ls.fixed && !ls.fold {
+		ls.matchFixedBytes(b)
+	}
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		ls.runes++
+		if ls.nfa != nil {
+			ls.nfa.step(r)
+		}
+		if ls.fixed && ls.fold {
+			ls.matchFoldRune(r, b[:size])
+		}
+		b = b[size:]
+	}
+	if !ls.long && ls.runes > maxLineRunes {
+		ls.long = true
+		ls.kept = nil
+	}
+}
+
+func (ls *lineScanner) matchFixedBytes(b []byte) {
+	if ls.fixedHit {
+		return
+	}
+	buf := append(ls.tail, b...)
+	if bytes.Contains(buf, ls.pat) {
+		ls.fixedHit = true
+		ls.tail = nil
+		return
+	}
+	keep := len(ls.pat) - 1
+	if len(buf) > keep {
+		buf = buf[len(buf)-keep:]
+	}
+	ls.tail = append(ls.tail[:0], buf...)
+}
+
+// matchFoldRune 按 strings.ToLower 的规则把一个 rune 转成小写后做跨块匹配。
+// 无效 UTF-8 字节与 strings.Map 一致，按 U+FFFD 处理。
+func (ls *lineScanner) matchFoldRune(r rune, raw []byte) {
+	if ls.fixedHit {
+		return
+	}
+	var enc [utf8.UTFMax]byte
+	var low []byte
+	if r < utf8.RuneSelf && len(raw) == 1 {
+		c := raw[0]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		enc[0] = c
+		low = enc[:1]
+	} else {
+		n := utf8.EncodeRune(enc[:], unicode.ToLower(r))
+		low = enc[:n]
+	}
+	ls.matchFixedBytes(low)
+}
+
+func (ls *lineScanner) finish() scannedLine {
+	matched := ls.fixedHit
+	if ls.nfa != nil {
+		matched = ls.nfa.done()
+	}
+	if ls.long {
+		if matched {
+			return scannedLine{text: omittedLongMatchingLine, matched: true}
+		}
+		return scannedLine{text: omittedLongContextLine, matched: false}
+	}
+	return scannedLine{text: string(ls.kept), matched: matched}
+}
+
+// nfaMatcher 用 regexp/syntax 编译出的程序做逐 rune 的流式匹配，
+// 只判断是否命中，不记录位置。状态大小只与模式有关。
+type nfaMatcher struct {
+	prog    *syntax.Prog
+	curr    []uint32
+	next    []uint32
+	closed  []uint32
+	seen    []uint32
+	gen     uint32
+	prev    rune
+	matched bool
+}
+
+func newNFAMatcher(prog *syntax.Prog) *nfaMatcher {
+	n := len(prog.Inst)
+	m := &nfaMatcher{
+		prog:   prog,
+		seen:   make([]uint32, n),
+		curr:   make([]uint32, 0, n),
+		next:   make([]uint32, 0, n),
+		closed: make([]uint32, 0, n),
+		prev:   -1,
+	}
+	return m
+}
+
+func (m *nfaMatcher) reset() {
+	m.curr = m.curr[:0]
+	m.next = m.next[:0]
+	m.prev = -1
+	m.matched = false
+}
+
+// add 把 pc 及其 epsilon 闭包加入 dst。before/after 是当前位置前后的 rune。
+func (m *nfaMatcher) bump() {
+	if m.gen == ^uint32(0) {
+		for i := range m.seen {
+			m.seen[i] = 0
+		}
+		m.gen = 0
+	}
+	m.gen++
+}
+
+func (m *nfaMatcher) add(dst []uint32, pc uint32, before, after rune) []uint32 {
+	if m.seen[pc] == m.gen {
+		return dst
+	}
+	m.seen[pc] = m.gen
+	i := &m.prog.Inst[pc]
+	switch i.Op {
+	case syntax.InstAlt, syntax.InstAltMatch:
+		dst = m.add(dst, i.Out, before, after)
+		dst = m.add(dst, i.Arg, before, after)
+	case syntax.InstCapture, syntax.InstNop:
+		dst = m.add(dst, i.Out, before, after)
+	case syntax.InstEmptyWidth:
+		if i.MatchEmptyWidth(before, after) {
+			dst = m.add(dst, i.Out, before, after)
+		}
+	case syntax.InstMatch:
+		m.matched = true
+	case syntax.InstFail:
+	default:
+		dst = append(dst, pc)
+	}
+	return dst
+}
+
+func (m *nfaMatcher) step(r rune) {
+	if m.matched {
+		m.prev = r
+		return
+	}
+	m.bump()
+	list := m.curr
+	list = m.add(list, uint32(m.prog.Start), m.prev, r)
+	m.curr = list
+	// 先在当前位置做 epsilon 闭包，判断零宽命中。
+	m.bump()
+	closed := m.closed[:0]
+	for _, pc := range list {
+		closed = m.add(closed, pc, m.prev, r)
+	}
+	m.closed = closed
+	if m.matched {
+		m.prev = r
+		return
+	}
+	m.next = m.next[:0]
+	for _, pc := range closed {
+		i := &m.prog.Inst[pc]
+		switch i.Op {
+		case syntax.InstRune, syntax.InstRune1:
+			if i.MatchRune(r) {
+				m.next = append(m.next, i.Out)
+			}
+		case syntax.InstRuneAny:
+			m.next = append(m.next, i.Out)
+		case syntax.InstRuneAnyNotNL:
+			if r != '\n' {
+				m.next = append(m.next, i.Out)
+			}
+		}
+	}
+	m.curr, m.next = m.next, m.curr[:0]
+	m.prev = r
+}
+
+func (m *nfaMatcher) done() bool {
+	if m.matched {
+		return true
+	}
+	m.bump()
+	list := m.curr
+	list = m.add(list, uint32(m.prog.Start), m.prev, -1)
+	m.bump()
+	for _, pc := range list {
+		m.add(nil, pc, m.prev, -1)
+	}
+	return m.matched
+}
+
+func compileLineProg(pattern string, caseSensitive bool) (*syntax.Prog, error) {
+	if !caseSensitive {
+		pattern = "(?i)" + pattern
+	}
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil, err
+	}
+	return syntax.Compile(re.Simplify())
+}
+
+const (
+	// grepMaxResultBytes 是 grep_search 结果 JSON 的字节上限（20 KB）。
+	grepMaxResultBytes = 20 * 1024
+
+	omittedLongMatchingLine = "[Omitted long matching line]"
+	omittedLongContextLine  = "[Omitted long context line]"
+)

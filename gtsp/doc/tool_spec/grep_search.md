@@ -41,4 +41,5 @@
     *   **`line_number`** (integer): 行号。
     *   **`content`** (string): 匹配行内容。
     *   **`context`** (array of string, 可选): 上下文行内容。
-*   **`truncated`** (boolean): 如果因为达到 `total_max_matches` 而导致结果被截断，则为 `true`。
+*   **`content`** 与 **`context`** 中的超长行：按 Unicode 字符计数，超过 2000 个字符的行整行替换为省略提示（正好 2000 个字符不替换）。超长的命中行替换为 `[Omitted long matching line]`；超长的上下文行替换为 `[Omitted long context line]`。如果 `context` 中的某个超长行本身是命中行，同样使用 `[Omitted long matching line]`。任意长度的行都会被完整搜索，超长行不会导致同一文件中的命中丢失。仅发生这种替换时，`truncated` 不会因此变为 `true`。
+*   **`truncated`** (boolean): 结果不完整时为 `true`：达到 `total_max_matches`、达到总返回大小上限 20 KB（20480 字节，按结果 JSON 的字节数计），或某个文件无法打开或未能完整读取。文件读取失败时，该文件中已找到的命中和其他文件的命中仍会返回。

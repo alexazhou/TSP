@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"regexp/syntax"
 	"strings"
 	"unicode"
@@ -159,19 +158,8 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 		return nil, typedErr(api.ErrNotFound, "path not found: %s", searchDir)
 	}
 
-	var re *regexp.Regexp
-	var err error
-	if !p.FixedStrings {
-		pattern := p.Pattern
-		if !p.CaseSensitive {
-			pattern = "(?i)" + pattern
-		}
-		re, err = regexp.Compile(pattern)
-		if err != nil {
-			return nil, typedErr(api.ErrInvalidParams, "invalid regex: %v", err)
-		}
-	}
 	var prog *syntax.Prog
+	var err error
 	if !p.FixedStrings {
 		prog, err = compileLineProg(p.Pattern, p.CaseSensitive)
 		if err != nil {
@@ -237,7 +225,7 @@ func GrepSearchHandler(ctx context.Context, session api.Session, params json.Raw
 			return filepath.SkipAll
 		}
 
-		matches, fileErr := searchInFile(path, p, re, prog, perFileMax)
+		matches, fileErr := searchInFile(path, p, prog, perFileMax)
 		if fileErr != nil {
 			// 打开失败或读到一半失败：保留这个文件已经找到的命中，标记结果不完整，
 			// 继续搜其他文件。取消不在这里处理，由遍历入口的 ctx 检查负责。
@@ -307,7 +295,7 @@ type pendingContext struct {
 	remaining int
 }
 
-func searchInFile(path string, p GrepSearchParams, re *regexp.Regexp, prog *syntax.Prog, limit int) ([]MatchInfo, error) {
+func searchInFile(path string, p GrepSearchParams, prog *syntax.Prog, limit int) ([]MatchInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

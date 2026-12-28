@@ -19,11 +19,14 @@ type WriteFileParams struct {
 type WriteFileResult struct {
 	Path    string `json:"file_path"`
 	Written int64  `json:"written"`
+	// Extend 是扩展载体（__extend）：当前只放 unified diff。
+	// 客户端会把它从核心结果里摘出，模型默认看不到，需要时手动取。
+	Extend *ExtendPayload `json:"__extend,omitempty"`
 }
 
 var WriteFileSchema = api.ToolDefinition{
 	Name:        "write_file",
-	Description: "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with strict character encoding validation\n- Use this tool when you need to create a new file or fully overwrite an existing one",
+	Description: "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with strict character encoding validation\n- Use this tool when you need to create a new file or fully overwrite an existing one\n- On success the result may also carry an `__extend` payload with the change as a standard unified diff (for client-side rendering; LLM-facing clients strip it, so it is not part of the result you see)",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -96,6 +99,24 @@ func WriteFileHandler(ctx context.Context, session api.Session, params json.RawM
 		return nil, classifiedErr(err, "failed to create directory %s: %v", dir, err)
 	}
 
+	// 3.5 读旧内容用于 __extend diff（读不到/解不出就不给 diff，绝不影响写入本身）。
+	// 旧文件按本次写入的 encoding 严格解码成 Unicode；解不出则把原始字节交给
+	// BuildFileExtend，由它给出 diff_omitted（如 non_utf8）。
+	var extend *ExtendPayload
+	if beforeInfo, statErr := os.Stat(absPath); statErr == nil {
+		if beforeInfo.Size() > maxDiffFileBytes {
+			extend = &ExtendPayload{Omitted: diffOmitTooLarge}
+		} else if old, readErr := os.ReadFile(absPath); readErr == nil {
+			oldText := string(old)
+			if decodedOld, decErr := decodeStrict(old, enc); decErr == nil {
+				oldText = string(decodedOld)
+			}
+			extend = BuildFileExtend(p.Path, &oldText, p.Content, false)
+		}
+	} else if os.IsNotExist(statErr) {
+		extend = BuildFileExtend(p.Path, nil, p.Content, true)
+	}
+
 	// 4. Atomic write: write to temp file first
 	tmpPath := absPath + ".tmp"
 	err = os.WriteFile(tmpPath, encoded, 0644)
@@ -113,5 +134,6 @@ func WriteFileHandler(ctx context.Context, session api.Session, params json.RawM
 	return WriteFileResult{
 		Path:    p.Path,
 		Written: int64(len(encoded)),
+		Extend:  extend,
 	}, nil
 }

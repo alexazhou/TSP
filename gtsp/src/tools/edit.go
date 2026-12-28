@@ -20,23 +20,19 @@ type EditParams struct {
 	Encoding      string `json:"encoding,omitempty"` // default utf-8
 }
 
-// EditExtend carries host/UI-only metadata excluded from LLM context.
-type EditExtend struct {
-	Diff          string `json:"diff,omitempty"`
-	DiffTruncated bool   `json:"diff_truncated,omitempty"`
-}
-
 // EditResult defines output for edit
 type EditResult struct {
-	FilePath string      `json:"file_path"`
-	Status   string      `json:"status"`
-	Message  string      `json:"message"`
-	Extend   *EditExtend `json:"__extend,omitempty"`
+	FilePath string `json:"file_path"`
+	Status   string `json:"status"`
+	Message  string `json:"message"`
+	// Extend 是扩展载体（__extend）：当前只放 unified diff。
+	// 客户端会把它从核心结果里摘出，模型默认看不到，需要时手动取。
+	Extend *ExtendPayload `json:"__extend,omitempty"`
 }
 
 var EditSchema = api.ToolDefinition{
 	Name:        "edit",
-	Description: "- Performs precision string replacement in a text file (max 16MB)\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation, BOM, and line endings (for CRLF files, include \\r\\n in old_string/new_string)\n- Strictly validates UTF-8 by default; supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with lossless round-trip verification\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely",
+	Description: "- Performs precision string replacement in a text file (max 16MB)\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation, BOM, and line endings (for CRLF files, include \\r\\n in old_string/new_string)\n- Strictly validates UTF-8 by default; supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with lossless round-trip verification\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely\n- On success the result may also carry an `__extend` payload with the change as a standard unified diff (for client-side rendering; LLM-facing clients strip it, so it is not part of the result you see)",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -171,19 +167,11 @@ func EditHandler(ctx context.Context, session api.Session, params json.RawMessag
 		return nil, classifiedErr(err, "failed to commit edits: %v", err)
 	}
 
-	diffText, diffTruncated := buildUnifiedDiff(p.FilePath, fileContent, newContent)
-	var extend *EditExtend
-	if diffText != "" {
-		extend = &EditExtend{
-			Diff:          diffText,
-			DiffTruncated: diffTruncated,
-		}
-	}
-
+	before := fileContent
 	return EditResult{
 		FilePath: p.FilePath,
 		Status:   "success",
 		Message:  fmt.Sprintf("Successfully replaced %d occurrence(s)", count),
-		Extend:   extend,
+		Extend:   BuildFileExtend(p.FilePath, &before, newContent, false),
 	}, nil
 }

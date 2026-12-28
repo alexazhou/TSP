@@ -9,7 +9,7 @@
     *   如果 `old_string` 在文件中不存在，工具报错并提示“未找到匹配项”。
     *   如果 `old_string` 在文件中存在多处且未指定 `allow_multiple`，工具报错并提示“匹配项不唯一”，要求代理提供更多上下文。
 *   **原子性与一致性**：最大支持 **16MB** 文本文件；严格按声明编码（默认 `utf-8`）无损解码、编辑并严格重编码写回，保持文件原有的缩进、BOM 与换行符格式（CRLF/LF；若文件使用 CRLF，请在 `old_string`/`new_string` 中一并包含 `\r\n`）。
-*   **结果反馈**：执行成功后，返回修改位置前后的 Diff 摘要，供代理确认修改逻辑。
+*   **结果反馈**：核心结果仍是 `file_path` / `status` / `message`。执行成功后，标准 unified diff 放在扩展字段 `__extend` 中（默认开启，无开关、无 per-call 参数）；面向 LLM 的客户端（pytspclient）会把它从模型可见结果里摘出，由调用方按需读取，前端用它渲染改动。完整字段与限制见 `spec/tools/edit.md`。
 
 ## 3. 参数定义 (JSON)
 *   `file_path` (string): 文件的绝对路径。

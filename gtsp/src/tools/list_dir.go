@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-const defaultListDirLimit = 50
+const (
+	defaultListDirLimit = 50
+	maxListDirLimit     = 200
+)
 
 // ListDirParams defines input for list_dir according to doc/tool_spec/list_dir.md
 type ListDirParams struct {
@@ -52,7 +55,7 @@ var defaultIgnoreDirs = map[string]bool{
 
 var ListDirSchema = api.ToolDefinition{
 	Name:        "list_dir",
-	Description: "- Efficiently explores file system structure\n- Supports recursive listing with depth control\n- Default ignores common build/cache directories: .git, .venv, node_modules, __pycache__, .mypy_cache, dist, build, etc.\n- Respects the top-level `.gitignore` in `dir_path`: ignored entries are omitted and ignored directories are not traversed\n- Pass ignore_patterns to add extra exclusions, or leave empty to use defaults only\n- Returns metadata like size, modification time, and type\n- Results are limited to 50 items by default; set limit to get more. If truncated=true, narrow your query\n- Use this tool when you need to understand the directory structure or find files in a specific path",
+	Description: "- Efficiently explores file system structure\n- Supports recursive listing with depth control\n- Default ignores common build/cache directories: .git, .venv, node_modules, __pycache__, .mypy_cache, dist, build, etc.\n- Respects the top-level `.gitignore` in `dir_path`: ignored entries are omitted and ignored directories are not traversed\n- Pass ignore_patterns to add extra exclusions, or leave empty to use defaults only\n- Returns metadata like size, modification time, and type\n- Results are limited to 50 items by default; set limit to get more, up to 200. Values above 200 are clamped to 200. If truncated=true, narrow your query\n- Use this tool when you need to understand the directory structure or find files in a specific path",
 	InputSchema: map[string]interface{}{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type":    "object",
@@ -73,7 +76,7 @@ var ListDirSchema = api.ToolDefinition{
 			"limit": map[string]interface{}{
 				"type":                  []interface{}{"integer", "null"},
 				"x-gtsp-strict-integer": true,
-				"description":           "Maximum number of items to return. Defaults to 50. Increase if results are truncated. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
+				"description":           "Maximum number of items to return. Defaults to 50. Values above 200 are clamped to 200. Increase if results are truncated. Use a decimal integer such as 2; an exactly equal decimal or exponent form (2.0, 2e0) is converted losslessly, while non-integral values (2.5) are rejected.",
 			},
 			"ignore_patterns": map[string]interface{}{
 				"type": []interface{}{"array", "null"},
@@ -127,6 +130,9 @@ func ListDirHandler(ctx context.Context, session api.Session, params json.RawMes
 	limit := p.Limit
 	if limit <= 0 {
 		limit = defaultListDirLimit
+	}
+	if limit > maxListDirLimit {
+		limit = maxListDirLimit
 	}
 
 	err := walkDir(ctx, p.Path, p.Path, 0, maxDepth, limit, p.IgnorePatterns, ignoreRules, &result.Items)

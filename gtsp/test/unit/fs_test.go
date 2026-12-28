@@ -1,8 +1,8 @@
 package unit_test
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -137,6 +137,69 @@ func TestListDirHandler(t *testing.T) {
 		}
 		if !result.Truncated {
 			t.Error("expected truncated=true")
+		}
+	})
+
+	t.Run("limit above 200 is clamped", func(t *testing.T) {
+		limitDir, err := os.MkdirTemp("", "gt-limit-cap-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(limitDir)
+		for i := 0; i < 250; i++ {
+			name := fmt.Sprintf("file%03d.txt", i)
+			if err := os.WriteFile(filepath.Join(limitDir, name), []byte("x"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		params := json.RawMessage(`{"dir_path": "` + filepath.ToSlash(limitDir) + `", "limit": 1000}`)
+		res, err := tools.ListDirHandler(context.Background(), session, params)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		result := res.(tools.ListDirResult)
+		if len(result.Items) != 200 {
+			t.Errorf("expected 200 items when limit is above 200, got %d", len(result.Items))
+		}
+		if !result.Truncated {
+			t.Error("expected truncated=true when more entries remain")
+		}
+
+		params = json.RawMessage(`{"dir_path": "` + filepath.ToSlash(limitDir) + `", "limit": 200}`)
+		res, err = tools.ListDirHandler(context.Background(), session, params)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		result = res.(tools.ListDirResult)
+		if len(result.Items) != 200 {
+			t.Errorf("expected 200 items when limit is 200, got %d", len(result.Items))
+		}
+	})
+
+	t.Run("limit above 200 keeps all when fewer remain", func(t *testing.T) {
+		limitDir, err := os.MkdirTemp("", "gt-limit-cap-small-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(limitDir)
+		for i := 0; i < 150; i++ {
+			name := fmt.Sprintf("file%03d.txt", i)
+			if err := os.WriteFile(filepath.Join(limitDir, name), []byte("x"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		params := json.RawMessage(`{"dir_path": "` + filepath.ToSlash(limitDir) + `", "limit": 1000}`)
+		res, err := tools.ListDirHandler(context.Background(), session, params)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		result := res.(tools.ListDirResult)
+		if len(result.Items) != 150 {
+			t.Errorf("expected all 150 items, got %d", len(result.Items))
+		}
+		if result.Truncated {
+			t.Error("expected truncated=false when every entry is returned")
 		}
 	})
 

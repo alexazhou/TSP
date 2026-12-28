@@ -10,7 +10,7 @@ from .types import (
 )
 from .adapters import LLMAdapter, TspAnthropicAdapter, TspOpenAIAdapter
 
-__version__ = "0.2.10b3"
+__version__ = "0.2.10b4"
 __all__ = [
     "TSPClient", "Operation", "ToolOperation",
     "TSPRequest", "TSPResponse", "TSPEvent", "TSPException",
